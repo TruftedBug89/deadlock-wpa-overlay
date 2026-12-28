@@ -32,3 +32,25 @@ def test_missing_relationships_do_not_invent_an_upgrade():
 def test_catalog_cycles_terminate_without_recommending_owned_items():
     graph = {1: (2,), 2: (1,)}
     assert apply_inventory([candidate(item_id=1), candidate(item_id=2)], [1], graph) == []
+
+
+def test_transitive_upgrade_frees_owned_base_slot_and_tags_upgrade():
+    items = {
+        1: {"class_name": "t1"},
+        2: {"class_name": "t2", "component_items": ["t1"]},
+        3: {"class_name": "t3", "component_items": ["t2"]},
+    }
+    graph = component_graph(items)
+    # Player owns T1 (plus 3 other weapon items) and skips directly to T3.
+    applied = apply_inventory([candidate(item_id=3, cost=3200)], [1, 4, 5, 6], graph)
+    assert len(applied) == 1
+    assert applied[0].replaces_ids == (1,)
+    picks = rank(
+        applied,
+        bank=3200,
+        souls=20000,
+        owned_ids=[1, 4, 5, 6],
+        owned_categories={i: "weapon" for i in (1, 4, 5, 6)},
+    )
+    assert [p.item_id for p in picks] == [3]
+    assert "UPGRADE" in picks[0].tags

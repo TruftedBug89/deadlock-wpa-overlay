@@ -14,14 +14,15 @@ matches and corner OCR may fail. Missing or stale data hides purchase advice.
 ## Install and connect
 
 1. Download the Windows x64 ZIP and SHA256SUMS.txt from a release. Extract the ZIP.
-2. Verify the ZIP hash with `Get-FileHash .\DeadlockWPAOverlay-2.4.0-windows-x64.zip -Algorithm SHA256`.
+2. Verify the ZIP hash with `Get-FileHash .\DeadlockWPAOverlay-2.5.0-windows-x64.zip -Algorithm SHA256`.
 3. Run DeadlockWPAOverlay.exe. The executable is unsigned and Windows may warn.
 4. Hover the HUD and click its gear, or choose **Overlay Settings** from the tray.
 5. Enter your numeric Steam account ID or SteamID64 and click **Connect / retry**. Each friend
    configures their own account; no account or personal settings ship in the build.
-6. Optionally enable **Read match ID from game corner**. When the public watch list
-   misses your game, it reads only the corner match ID, in memory, at most once
-   every 45 seconds. Otherwise enter the match ID in settings yourself.
+6. Leave **Read match ID from game corner** enabled for automatic discovery.
+   The overlay tries the corner ID first and uses the public watch list as a
+   fallback. It reads only the ID in memory at most once every 45 seconds.
+   Entering a match ID manually overrides both methods.
 
 Your account must appear in the API roster before advice is shown. Deadlock
 running is not proof of an active broadcast. The public list covers only the
@@ -55,8 +56,9 @@ left to right. The order stays steady while the game is being checked.
 
 - Every **150 seconds** by default, review the queue and append at most one better
   suggestion on the right. Choose 2, 2.5 or 3 minutes in settings.
-- A bought or invalid item leaves on the next live update. Remaining valid items
-  keep their order; gaps refill one at a time. Affordability always updates now.
+- Each live update removes bought or invalid items and fills all available gaps
+  with eligible picks. If every queued item says SAVE, an affordable option can
+  replace one savings target immediately.
 - All displayed prices, evidence and SAVE labels come from the fresh calculation.
   The queue remembers item IDs, never old snapshots. Counters use the same policy.
 - New matches, heroes or early/mid/late stages start a new queue. Affordable picks
@@ -96,6 +98,8 @@ from safety revalidation. See the [tool comparison and API walkthrough](API_GUID
 | Hover | Reveal gear, grip and side resize handles |
 | Gear / right click | Live settings, connection and queue cadence |
 | Side handles | Resize the HUD |
+| F6 | Cycle heroes in preview mode |
+| F7 | Toggle hiding the HUD when Deadlock is closed |
 | F8 | Toggle row / stack |
 | F9 | Lock / unlock movement |
 | F10 | Show / hide |
@@ -116,9 +120,13 @@ python -m venv .venv
 .venv\Scripts\python.exe main.py --source advisor --account ACCOUNT_ID --read-match-id
 ```
 
-Replace ACCOUNT_ID with your numeric Steam account ID. Tests use synthetic match
-fixtures and mocked network/capture boundaries. Manual probes are skipped. Headless CI also skips native Windows OCR integration
-checks; deterministic OCR parsing and discovery recovery still run with mocks.
+Replace ACCOUNT_ID with your numeric Steam account ID. After setup, use
+`run_overlay.bat` for console output or `run_overlay_background.vbs` for a
+hidden console. Both use the project's virtual environment when available.
+
+Tests use synthetic matches and mock network and capture calls. Manual probes
+are skipped. Headless CI also skips native Windows OCR checks. It still tests
+OCR parsing and discovery recovery with mocks.
 
 ```powershell
 .venv\Scripts\python.exe main.py --explain --preview-hero 1 --preview-souls 20000 --enemy-heroes 2,3
@@ -139,7 +147,7 @@ do not ship its heading template and that mode is not the supported default.
 .venv\Scripts\python.exe release_package.py
 ```
 
-Output: dist/releases/DeadlockWPAOverlay-2.4.0-windows-x64.zip plus SHA256SUMS.txt.
+Output: dist/releases/DeadlockWPAOverlay-2.5.0-windows-x64.zip plus SHA256SUMS.txt.
 The packager includes explicit public inputs only, never a portable configuration.
 Build dependencies are version-pinned. This does not promise bit-for-bit identical
 executables across different Windows/Python builds.

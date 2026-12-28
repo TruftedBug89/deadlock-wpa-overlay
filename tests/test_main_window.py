@@ -159,17 +159,43 @@ class TestOverlayWindow(unittest.TestCase):
         assert self.overlay._counter_view._sample_labels[0].cget("text") == "+4.1 pts"
         assert self.overlay._counter_view._subtitle.cget("text") == "VS LINEUP / GAIN"
 
-    def test_expired_advisor_cards_clear_even_without_new_worker_result(self):
+    def test_expired_advisor_cards_stay_visible_with_offline_badge(self):
         import time
         self.overlay._apply_new_state(GameState(
             recommended_items=_items(2), source="advisor", scan_status="ok",
-            valid_until=time.time() + 60))
+            is_in_match=True, match_id="9001", valid_until=time.time() + 60))
         self.overlay._current_state.valid_until = time.time() - 1
         with patch.object(self.overlay, "_is_ingame", return_value=True):
             self.overlay._drain_queue()
-        assert self.overlay._content_kind == "status"
+        assert self.overlay._content_kind == "items"
         assert self.overlay._current_state.scan_status == "unknown"
+        assert self.overlay._current_state.is_offline is True
+        assert self.overlay._current_state.valid_until is None
+        assert len(self.overlay._current_state.recommended_items) == 2
+        assert self.overlay._view.is_offline is True
+        assert self.overlay._view._offline_bar is not None
+        assert self.overlay._view._offline_badge is not None
+        # Closing the game clears offline items back to idle.
+        self.overlay._apply_new_state(GameState(source="advisor", scan_status="idle"))
         assert self.overlay._current_state.recommended_items == []
+        assert self.overlay._current_state.is_offline is False
+
+    def test_icons_only_shows_offline_badge_on_midgame_disconnect(self):
+        self.overlay.config.icons_only = True
+        self.overlay._content_kind = None
+        self.overlay._apply_new_state(GameState(
+            recommended_items=_items(3), source="advisor", scan_status="ok",
+            is_in_match=True, match_id="9001"))
+        assert self.overlay._view.is_offline is False
+        self.overlay._apply_new_state(GameState(
+            source="advisor", scan_status="broadcast_unavailable", last_error="lost"))
+        assert self.overlay._content_kind == "items"
+        assert self.overlay._current_state.is_offline is True
+        assert self.overlay._view.is_offline is True
+        assert self.overlay._view._offline_badge.winfo_manager() == "place"
+        self.overlay.request_connection()
+        assert self.overlay._current_state.recommended_items == []
+        assert self.overlay._current_state.is_offline is False
 
     def test_position_window_flush_right_zero_gap(self):
         state = GameState(recommended_items=_items(5), source="live_screen", scan_status="ok")
@@ -349,6 +375,100 @@ class TestOverlayWindow(unittest.TestCase):
             self.overlay.show_feedback("READY", duration_ms=10)
             parts = self.overlay.root.geometry().replace("+", "x").split("x")
         self.assertEqual((int(parts[2]), int(parts[3])), (0, 500))
+
+    def test_user_hidden_overlay_does_not_flash_onscreen_on_updates_or_icon_refresh(self):
+        self.overlay._apply_new_state(
+            GameState(recommended_items=_items(3), source="live_screen", scan_status="ok")
+        )
+        self.overlay.hide_overlay()
+        self.assertTrue(self.overlay._parked)
+        with patch.object(self.overlay, "_position_window") as pos:
+            self.overlay._apply_new_state(
+                GameState(recommended_items=_items(2), source="live_screen", scan_status="ok")
+            )
+            self.overlay._icon_refresh.set()
+            self.overlay._drain_queue()
+        pos.assert_not_called()
+        self.assertTrue(self.overlay._parked)
+        self.assertLessEqual(self.overlay.root.winfo_x(), -10000)
+
+    def test_unparking_schedules_win32_styles_and_reasserts_topmost(self):
+        self.overlay._hwnd = 4321
+        self.overlay._styles_applied = False
+        with patch("ui.visibility.ensure_topmost") as topmost, \
+                patch.object(self.overlay, "_schedule_win32_styles") as sched:
+            self.overlay._apply_new_state(
+                GameState(recommended_items=_items(2), source="live_screen", scan_status="ok")
+            )
+        topmost.assert_called_once_with(4321)
+        sched.assert_called_once()
+
+    def test_feedback_flashes_when_only_in_game_and_parks_after_clear(self):
+        self.overlay.config.only_in_game = True
+        with patch("ui.visibility.is_ingame", return_value=False):
+            self.overlay.show_feedback("HIDE", "#38bdf8", duration_ms=5000)
+            self.assertEqual(self.overlay._content_kind, "feedback")
+            self.assertFalse(self.overlay._parked)
+            self.overlay._feedback = None
+            self.overlay._render_content()
+            self.assertTrue(self.overlay._parked)
+
+    def test_reposition_to_edge_when_hidden_shows_snapped_overlay(self):
+        self.assertEqual(self.overlay._content_kind, "hidden")
+        self.overlay.reposition_to_edge()
+        self.assertFalse(self.overlay._parked)
+        self.assertTrue(self.overlay._forced_visible)
+        self.assertEqual(self.overlay.config.corner, "top_right")
+        self.assertFalse(self.overlay.config.positioned)
+
+    def test_secondary_game_monitor_docks_after_startup_badge_parks(self):
+        fake = [
+            ((0, 0, 1920, 1080), (0, 0, 1920, 1040)),
+            ((1920, 0, 3840, 1080), (1920, 0, 3840, 1040)),
+        ]
+        with patch("ui.positioning.get_monitor_layouts", return_value=fake), \
+                patch("ui.positioning.find_process_window_rect", return_value=None):
+            self.overlay.show_feedback("F10 SHOW", "#22c55e", duration_ms=10)
+            self.assertEqual(self.overlay._anchor_origin, (0, 0))
+            self.overlay._feedback = None
+            self.overlay._render_content()
+            self.assertTrue(self.overlay._parked)
+
+        with patch("ui.positioning.get_monitor_layouts", return_value=fake), \
+                patch("ui.positioning.find_process_window_rect", return_value=(1920, 0, 3840, 1080)):
+            self.overlay._apply_new_state(
+                GameState(recommended_items=_items(2), source="live_screen", scan_status="ok")
+            )
+            self.assertEqual(self.overlay._anchor_origin, (1920, 0))
+
+    def test_statlocker_wpa_timing_and_category_updates_rerender_same_name(self):
+        first = WpaItem(name="Silencer", category="weapon", wpa_pct=2.1, usually_time="15:00")
+        self.overlay._apply_new_state(
+            GameState(recommended_items=[first], source="live_screen", scan_status="ok")
+        )
+        view = self.overlay._view
+        second = WpaItem(name="Silencer", category="spirit", wpa_pct=4.8, usually_time="22:30")
+        self.overlay._apply_new_state(
+            GameState(recommended_items=[second], source="live_screen", scan_status="ok")
+        )
+        self.assertIs(self.overlay._view, view)
+        self.assertEqual(view._wpa_labels[0].cget("text"), "WPA +4.8%")
+        self.assertEqual(view._time_labels[0].cget("text"), "USUALLY 22:30")
+        self.assertEqual(view._category_lines[0].cget("bg"), second.category_color)
+
+    def test_explicit_match_id_polls_even_when_game_process_not_running(self):
+        self.overlay.data_source.is_advisor = True
+        self.overlay.data_source.require_match = True
+        self.overlay.data_source.match_id = 9001
+        self.overlay.data_source.reset_connection = lambda: None
+        fresh = GameState(source="advisor", scan_status="ok", is_in_match=True,
+                          recommended_items=_items(1))
+        self.overlay.data_source.get_game_state = lambda **_kw: fresh
+        with patch("ui.state_updates.game_running", return_value=False):
+            running = self.overlay._run_worker_cycle()
+        self.assertTrue(running)
+        self.overlay._drain_queue()
+        self.assertIs(self.overlay._current_state, fresh)
 
 if __name__ == "__main__":
     unittest.main()

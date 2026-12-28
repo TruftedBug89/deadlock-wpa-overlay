@@ -14,6 +14,8 @@ _REASONS = (
     ("corner match id unreadable", "unreadable_corner"),
     ("focus deadlock", "game_not_in_foreground"),
     ("corner capture unavailable", "corner_capture_unavailable"),
+    ("corner reading failed", "corner_error"),
+    ("corner reading is disabled", "corner_disabled"),
     ("ocr is unavailable", "ocr_unavailable"),
     ("watch list", "watch_list_miss"),
     ("match list is temporarily unavailable", "watch_list_unavailable"),

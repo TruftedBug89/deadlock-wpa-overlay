@@ -10,6 +10,7 @@ from typing import List, Sequence
 from icon_loader import get_item_photo
 from models import WpaItem
 from ui.hud_geometry import HudMetrics
+from ui.offline_badge import OfflineBadge
 
 from ui import theme
 
@@ -20,7 +21,7 @@ CARD_BG = theme.SURFACE
 class IconStripView(tk.Frame):
     """A row/column of bare item icons with category-colour hairline borders."""
 
-    def __init__(self, parent, items, metrics, **kwargs):
+    def __init__(self, parent, items, metrics, is_offline: bool = False, **kwargs):
         super().__init__(
             parent,
             bg=BG,
@@ -32,10 +33,12 @@ class IconStripView(tk.Frame):
         )
         self.metrics = metrics
         self.items: List[WpaItem] = list(items)
+        self.is_offline = bool(is_offline)
         self._photos = []
         self._slot_frames: List[tk.Frame] = []
         self._icon_labels: List[tk.Label] = []
         self._markers: List[tk.Label] = []
+        self._offline_badge = OfflineBadge(self, scale=metrics.scale, show_text=False)
         for index in range(metrics.slots):
             outer = tk.Frame(
                 self,
@@ -61,6 +64,7 @@ class IconStripView(tk.Frame):
             self._slot_frames.append(outer)
             self._icon_labels.append(icon)
             self._markers.append(marker)
+        self.set_offline(self.is_offline)
         self.set_items(self.items)
 
     def set_items(self, items: Sequence[WpaItem]) -> None:
@@ -93,6 +97,14 @@ class IconStripView(tk.Frame):
                 if photo is not None and self._photos and self._photos[-1] is photo:
                     self._photos.pop()
                 outer.config(bg=BG)
+
+    def set_offline(self, is_offline: bool) -> None:
+        self.is_offline = bool(is_offline)
+        if self.is_offline:
+            self._offline_badge.place(x=1, y=1, anchor="nw")
+            self._offline_badge.lift()
+        else:
+            self._offline_badge.place_forget()
 
     def update_timer(self, _text: str = "") -> None:
         """No timer line in icons-only mode (interface compatibility)."""

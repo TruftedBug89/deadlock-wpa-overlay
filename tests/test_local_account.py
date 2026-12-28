@@ -47,3 +47,15 @@ def test_duplicate_paths_do_not_make_one_account_ambiguous(monkeypatch, tmp_path
 def test_discovery_includes_running_custom_library(monkeypatch, tmp_path):
     monkeypatch.setattr(local_account, "_running_game_directory", lambda: tmp_path)
     assert tmp_path in local_account._candidate_dirs()
+
+
+def test_unicode_digit_stats_filename_does_not_crash(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path)
+    (tmp_path / "account_123456.stats").touch()
+    (tmp_path / "account_²²²²².stats").touch()
+    assert local_account.find_account_id() == 123456
+
+
+def test_process_scan_discovers_game_directory_without_window_title(monkeypatch, tmp_path):
+    monkeypatch.setattr(local_account, "_process_game_directory", lambda: tmp_path)
+    assert local_account._running_game_directory() == tmp_path

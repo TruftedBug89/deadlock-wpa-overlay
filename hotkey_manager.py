@@ -8,6 +8,18 @@ from typing import Callable, Dict, List, Optional, Tuple
 from win32_overlay import attach_to_default_desktop
 
 user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.RegisterHotKey.restype = wintypes.BOOL
+user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
@@ -75,10 +87,13 @@ class GlobalHotkeyManager:
         for hotkey_id in self._registered:
             user32.UnregisterHotKey(None, hotkey_id)
         self._registered.clear()
+        self._thread_id = 0
 
     def stop(self) -> None:
         self._running = False
-        if self._thread_id:
-            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+        tid = self._thread_id
+        if tid:
+            user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
+        self._thread_id = 0

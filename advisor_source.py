@@ -56,6 +56,10 @@ from recommendation_queue import RecommendationQueue
 SLOT_MAP = {"weapon": "weapon", "vitality": "vitality", "spirit": "spirit", "tech": "spirit"}
 
 
+class _SnapshotBudgetError(TimeoutError):
+    """Raised before making an API call when the live snapshot is about to expire."""
+
+
 class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
     """Same ``get_game_state`` contract as StatlockerDataSource."""
 
@@ -130,6 +134,30 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
         if type(version) is int and version > 0:
             self._client_version = version
 
+    @staticmethod
+    def _parse_assets(payload):
+        items, heroes = {}, {}
+        if not isinstance(payload, dict):
+            return items, heroes
+        for item in payload.get("items") or ():
+            if not isinstance(item, dict):
+                continue
+            try:
+                item_id = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            if item.get("type") != "upgrade" or item.get("disabled") or item.get("shopable") is False:
+                continue
+            items[item_id] = item
+        for hero in payload.get("heroes") or ():
+            if not isinstance(hero, dict):
+                continue
+            try:
+                heroes[int(hero["id"])] = str(hero["name"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        return items, heroes
+
     def _ensure_assets(self) -> bool:
         now = time.time()
         self._check_client_version(now)
@@ -144,31 +172,44 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
         payload = read_cache(path, CACHE_TTL_ASSETS)
         if not isinstance(payload, dict) or (version is not None and payload.get("client_version") != version):
             payload = None
+        parsed_items, parsed_heroes = self._parse_assets(payload)
+        if not parsed_items:
+            payload = None
         if payload is None:
             try:
-                payload = {**self._assets_fetcher(), "client_version": version}
-                write_cache(path, payload)
+                fetched = self._assets_fetcher()
+                if not isinstance(fetched, dict):
+                    raise ValueError("invalid catalog payload")
+                payload = {**fetched, "client_version": version}
             except Exception as err:
                 self._assets_error = f"assets unavailable: {type(err).__name__}"
                 return False
-        for item in payload.get("items") or ():
-            try:
-                item_id = int(item.get("id"))
-            except (TypeError, ValueError):
-                continue
-            if item.get("type") != "upgrade" or item.get("disabled") or item.get("shopable") is False:
-                continue
-            self._items[item_id] = item
-        for hero in payload.get("heroes") or ():
-            self._heroes[int(hero["id"])] = str(hero["name"])
+            parsed_items, parsed_heroes = self._parse_assets(payload)
+            if not parsed_items:
+                self._assets_error = "assets unavailable: empty catalog"
+                return False
+            write_cache(path, payload)
+        self._items.update(parsed_items)
+        self._heroes.update(parsed_heroes)
         self._loaded = True
         self._assets_version = payload.get("client_version")
         self._components = component_graph(self._items)
         self._assets_loaded_at = path.stat().st_mtime if path.exists() else time.time()
-        return bool(self._items)
+        return True
 
     def hero_name(self, hero_id: Optional[int]) -> str:
         return self._heroes.get(int(hero_id), "Unknown") if hero_id else "Unknown"
+
+    def catalog_image_urls(self) -> List[str]:
+        """Deduplicated official shop icon URLs from the loaded catalog."""
+        urls: List[str] = []
+        seen = set()
+        for item in self._items.values():
+            url = item.get("image")
+            if isinstance(url, str) and url and url not in seen:
+                seen.add(url)
+                urls.append(url)
+        return urls
 
     def _meta(self, item_id: int) -> Optional[dict]:
         """Catalog metadata in the shape the picker expects."""
@@ -219,6 +260,8 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
             raise RuntimeError("Analytics unavailable during retry delay")
         try:
             rows = self._fetch_rank_rows(hero_id, enemy_ids, bucket)
+        except _SnapshotBudgetError:
+            raise
         except Exception:
             self._stats_errors[retry_key] = time.time() + 60
             raise
@@ -235,7 +278,7 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
             return STATS_TIMEOUT
         remaining = self._live_analytics_until - time.time() - 2.0
         if remaining <= 1:
-            raise TimeoutError("Live snapshot has insufficient time for analytics")
+            raise _SnapshotBudgetError("Live snapshot has insufficient time for analytics")
         return min(cap, remaining)
 
     def _cached_rows(self, key, scope):
@@ -269,6 +312,8 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
                 rows = self._matchup_fetcher(hero_id, since=self._analytics_since, timeout=self._analytics_timeout(4.0))
             else:
                 rows = self._matchup_fetcher(hero_id)
+        except _SnapshotBudgetError:
+            return []
         except Exception:
             self._stats_errors[key] = time.time() + 60
             return []
@@ -354,7 +399,9 @@ class AdvisorDataSource(AdvisorLiveMixin, AdvisorBuildMixin):
         items, counters = advice.items, advice.counters
         if live and time.time() >= live["valid_until"]:
             self.last_explanation = {"status": "unknown", "reason": "snapshot expired during analytics refresh"}
-            return GameState(source="advisor", scan_status="unknown", generated_at=started)
+            return GameState(hero_id=hero_id, hero_name=hero_name, is_in_match=True,
+                             source="advisor", scan_status="unknown",
+                             last_error="Snapshot expired during analytics refresh.", generated_at=started)
         self.last_explanation = {
             "status": "ok",
             "source": "deadlock-api.com",

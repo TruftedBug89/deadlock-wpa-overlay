@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import broadcast_directory
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
@@ -248,6 +249,12 @@ def _sse_events(response, deadline):
                     payload = None
                 yield event, payload
             event, lines = "message", []
+    if (lines or event in ("end", "error")) and time.monotonic() < deadline:
+        try:
+            payload = json.loads("\n".join(lines)) if lines and event != "status" else None
+        except (TypeError, ValueError):
+            payload = None
+        yield event, payload
 
 
 def _flex_count(value):
@@ -301,6 +308,8 @@ def _read_roster(events, after_tick):
     for event, row in events:
         if event == "status":
             progress = True
+            if not players:
+                _READ_STATE.result = ("relay_starting", None)
             continue
         if event == "end":
             _READ_STATE.result = ("ended", None)
@@ -327,6 +336,7 @@ def _read_roster(events, after_tick):
             players.clear()
             active_tick = tick
         players[entity] = player
+        _READ_STATE.result = ("incomplete_roster", None)
         if len(players) == 12:
             _READ_STATE.result = ("ready", None)
             return active_tick, list(players.values()), _flex_for_roster(teams, active_tick)
@@ -344,16 +354,24 @@ def fetch_live_snapshot(match_id: int, timeout_s: Optional[float] = None, *,
     deadline = started + timeout_s
     with _LOCK:
         flex_enabled = started >= _FLEX_UNSUPPORTED.get(match_id, 0)
-    roster = _query_roster(match_id, FLEX_QUERY if flex_enabled else QUERY, deadline, after_tick)
+    route = broadcast_directory.current_url(match_id)
+    query = FLEX_QUERY if flex_enabled else QUERY
+    roster = _query_roster(match_id, query, deadline, after_tick, route)
+    if roster is None and not route and last_broadcast_read()[1] == 502:
+        remaining = deadline - time.monotonic()
+        if remaining > 1:
+            route = broadcast_directory.resolve_url(match_id, min(5, remaining))
+            if route:
+                roster = _query_roster(match_id, query, deadline, after_tick, route)
     result, status = last_broadcast_read()
-    if roster is None and flex_enabled and status == 400 and result in ("http_error", "relay_error"):
+    if roster is None and flex_enabled and status in (400, 422) and result in ("http_error", "relay_error"):
         # Upstream reports missing columns and other SQL planning errors as 400.
         with _LOCK:
             expired = [key for key, until in _FLEX_UNSUPPORTED.items() if until <= started]
             for key in expired:
                 _FLEX_UNSUPPORTED.pop(key)
             _FLEX_UNSUPPORTED[match_id] = started + _FLEX_FALLBACK_S
-        roster = _query_roster(match_id, QUERY, deadline, after_tick)
+        roster = _query_roster(match_id, QUERY, deadline, after_tick, route)
     if roster is None:
         return None
     tick, players, flex = roster
@@ -361,11 +379,13 @@ def fetch_live_snapshot(match_id: int, timeout_s: Optional[float] = None, *,
                         fetched_at=_now(), team_flex_slots=flex)
 
 
-def _query_roster(match_id, query, deadline, after_tick):
+def _query_roster(match_id, query, deadline, after_tick, route=None):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
-    url = f"{API}?{urllib.parse.urlencode({'match_id': match_id, 'query': query})}"
+    params = {"broadcast_url": route} if route else {"match_id": match_id}
+    params["query"] = query
+    url = f"{API}?{urllib.parse.urlencode(params)}"
     request = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "text/event-stream"}
     )
@@ -382,6 +402,7 @@ def _query_roster(match_id, query, deadline, after_tick):
 _LOCK = threading.Lock()
 _CACHE: Dict[int, LiveSnapshot] = {}
 _MISSES: Dict[int, float] = {}
+_MISS_RESULTS: Dict[int, tuple] = {}
 _LAST_TICK: Dict[int, int] = {}
 _FLEX_UNSUPPORTED: Dict[int, float] = {}
 
@@ -406,6 +427,7 @@ def get_live_snapshot(match_id: int, max_age_s: float = SNAPSHOT_TTL_S) -> Optio
             return cached
         missed_at = _MISSES.get(key)
         if missed_at and now - missed_at <= MISS_TTL_S:
+            _READ_STATE.result = _MISS_RESULTS.get(key, ("unavailable", None))
             return None
         watermark = _LAST_TICK.get(key, cached.tick if cached is not None else -1)
     snapshot = fetch_live_snapshot(key, after_tick=watermark)
@@ -416,12 +438,15 @@ def get_live_snapshot(match_id: int, max_age_s: float = SNAPSHOT_TTL_S) -> Optio
             _LAST_TICK[key] = previous_tick
         if snapshot is not None and snapshot.tick <= previous_tick:
             snapshot = None
+            _READ_STATE.result = ("no_rows", None)
         if snapshot is not None:
             _LAST_TICK[key] = snapshot.tick
             _CACHE[key] = snapshot
             _MISSES.pop(key, None)
+            _MISS_RESULTS.pop(key, None)
         else:
             _MISSES[key] = _now()
+            _MISS_RESULTS[key] = last_broadcast_read()
             _CACHE.pop(key, None)
     return snapshot
 
@@ -443,3 +468,4 @@ def clear_live_cache(match_id: int) -> None:
     with _LOCK:
         _CACHE.pop(int(match_id), None)
         _MISSES.pop(int(match_id), None)
+        _MISS_RESULTS.pop(int(match_id), None)

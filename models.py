@@ -212,6 +212,7 @@ class GameState:
     last_error: Optional[str] = None
     generated_at: float = 0.0
     valid_until: Optional[float] = None
+    is_offline: bool = False
 
     @property
     def is_complete(self) -> bool:
@@ -255,7 +256,7 @@ class OverlayConfig:
     # "statlocker" (mirror the live WPA row) or "auto" (Statlocker if found).
     source: str = "advisor"
     hero_id: Optional[int] = None  # advisor: the hero to recommend for
-    read_match_id: bool = False  # optional corner OCR, identity only
+    read_match_id: bool = True  # corner OCR, identity only
     account_id: Optional[int] = None
     match_id: Optional[int] = None  # explicit fallback when watch-list discovery misses
     enemy_hero_ids: List[int] = field(default_factory=list)  # advisor: enemy team

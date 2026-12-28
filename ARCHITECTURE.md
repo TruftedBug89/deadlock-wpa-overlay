@@ -15,7 +15,10 @@ false. Only true supports `WpaItem.can_buy` and `GameState.next_buy`.
 `Candidate.evidence` records comparable general/enemy counts, the item pool
 baselines, basis, targets and gate decisions. Displayed WR is unsmoothed;
 ranking uses a separate estimate. `GameState.valid_until` bounds live-card
-freshness. A preview has no live validity deadline or confirmed next buy.
+freshness; after expiry or a transient mid-game disconnect, the UI keeps the
+last live match items visible with `GameState.is_offline = True` and an
+offline badge until fresh data arrives or the match ends. A preview has no live
+validity deadline or confirmed next buy.
 
 ## Advisor data flow
 
@@ -44,6 +47,7 @@ advisor_api.py -> advisor_source.py -> advisor_evidence.py
 | `advisor_api.py` | Public HTTP requests, expiry, atomic JSON caching, retry delays and active-match discovery |
 | `advisor_live.py` | Confirm live identity, freshness and inventory; optional match-ID-only corner OCR; no companion reads |
 | `live_match.py` | Parse SSE roster and optional team slot rows, cache snapshots, handle termination, schema fallback and replayed ticks |
+| `broadcast_directory.py` | Resolve a matching Valve broadcast URL after a failed spectator join and cache it in memory for five minutes |
 | `match_context.py` | Compute live lead, damage share, leaders, bank and ownership knowledge |
 | `item_stats.py` | Validate counts, pool adjacent buckets, calculate measured rates, Wilson bounds and weighted baselines |
 | `advisor_evidence.py` | Align cohorts, apply counter gates, retain evidence and rejected claims |
@@ -52,7 +56,8 @@ advisor_api.py -> advisor_source.py -> advisor_evidence.py
 | `item_economy.py` | Explicit stage and comfortable-price policy |
 | `item_inventory.py` | Resolve actual component chains and confirmed slot capacity |
 | `inventory_replacement.py` | Compare held and affordable items with same-bracket evidence and choose at most one optional sale |
-| `icon_loader.py` | Fetch and cache official shop art by catalog URL for Tk |
+| `icon_loader.py` | Fetch and cache official shop art once by catalog URL for Tk, reusing valid files permanently |
+| `ui/offline_badge.py` | Vector slashed-signal badge shown while displaying retained offline match items |
 | `ui/minimal_view.py` | Main item, measured WR and one reason |
 | `ui/counter_view.py` | Counter gain chips |
 | `ui/counter_panel.py` | Counter visibility and enemy-filter label |
@@ -78,7 +83,9 @@ Network, cache I/O and icon prewarming run on the worker. Tk only drains
 `queue.Queue(maxsize=4)` every 200 ms and updates widgets. Worker polling waits
 20 seconds during a match, 30 seconds while discovering one, and 60 seconds
 when the game is closed. Live success/miss TTLs are 6/4 seconds.
-The UI removes a state's cards at `valid_until`, even without a worker result.
+The UI keeps a live match's cards visible with an offline badge at
+`valid_until` or on transient disconnects, clearing them on game close,
+explicit retry, or a new match/live update.
 Same-name items still rerender when price, WR, sample, reason, affordability,
 counter gain or target changes.
 

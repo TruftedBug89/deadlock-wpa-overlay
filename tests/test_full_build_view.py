@@ -154,7 +154,7 @@ def test_replacement_layout_wraps_inside_a_narrow_board():
         root.destroy()
 
 
-def test_overlay_swap_only_refreshes_and_clears_while_dragging(overlay):
+def test_overlay_swap_only_refreshes_and_keeps_offline_while_dragging(overlay):
     overlay.config.view_mode = "full"
     state = replacement_state()
     overlay._apply_new_state(state)
@@ -169,8 +169,14 @@ def test_overlay_swap_only_refreshes_and_clears_while_dragging(overlay):
     overlay._drag_handler.active = True
     geometry = overlay.root.geometry()
     overlay._apply_new_state(GameState(source="advisor", scan_status="unknown"))
+    assert overlay._current_state.is_offline is True
+    assert view.offline_badge.winfo_manager() == "pack"
+    assert panel.buy.cget("text") == "Buy Updated item"
+    assert overlay.root.geometry() == geometry
+    overlay._apply_new_state(GameState(source="advisor", scan_status="idle"))
     assert panel.winfo_manager() == ""
     assert panel.buy.cget("text") == ""
+    assert view.offline_badge.winfo_manager() == ""
     assert overlay.root.geometry() == geometry
     overlay._drag_handler.active = False
     overlay._render_content()

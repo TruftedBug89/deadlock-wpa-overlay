@@ -208,6 +208,41 @@ class TestGetGameState(unittest.TestCase):
         self.assertEqual(state.scan_status, "error")
         self.assertIn("boom", state.last_error or "")
 
+    def test_non_numeric_log_match_id_does_not_crash_get_game_state(self):
+        source = _source(Path("."))
+        self._prepare(source)
+        conn = _DummyConnection()
+        with patch.object(source, "load_catalog", return_value=True), patch.object(
+            source, "open_connection", return_value=conn
+        ), patch.object(source, "_tracker") as tracker, patch.object(
+            source, "_resolve_hero", return_value=(27, "Haze")
+        ), patch.object(
+            source, "_wpa_stats", return_value={}
+        ), patch(
+            "data_source.detect_active_hero_from_logs", return_value=None
+        ), patch(
+            "match_code_reader.get_match_id", return_value=None
+        ), patch(
+            "data_source.read_live_wpa_screen", return_value=ScreenReadResult(status="not_visible")
+        ):
+            tracker.poll.return_value = LogSnapshot(match_id="abc")
+            state = source.get_game_state()
+        self.assertEqual(state.scan_status, "not_visible")
+
+    def test_explicit_log_dir_kept_when_db_missing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            custom_logs = Path(d) / "custom_logs"
+            custom_logs.mkdir()
+            source = StatlockerDataSource(db_path=Path(d) / "missing.db", log_dir=custom_logs)
+            fake_db = Path(d) / "host.db"
+            fake_db.write_text("x", encoding="utf-8")
+            with patch("data_source.find_statlocker_paths", return_value=(fake_db, Path(d) / "other_logs")), \
+                 patch("data_source.sqlite3.connect", return_value=_DummyConnection()):
+                conn = source.open_connection()
+            self.assertIsNotNone(conn)
+            self.assertEqual(source.log_dir, custom_logs)
+
 
 class TestInstalledCatalog(unittest.TestCase):
     """Optional checks that only run when Statlocker is installed locally."""

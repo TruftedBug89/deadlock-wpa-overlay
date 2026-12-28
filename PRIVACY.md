@@ -1,15 +1,22 @@
 # Privacy and distribution
 
 Advisor mode contacts deadlock-api.com for catalogs, analytics, match discovery
-and live broadcasts. Requests include the configured account or match ID,
+and live broadcasts. Requests can include the configured or detected account ID, match ID,
 hero IDs and query filters. Item artwork is fetched from catalog image URLs.
 The app has no telemetry or automatic diagnostic upload.
+
+If you leave the account field blank, the overlay looks for a single account ID
+in Deadlock's `account_*.stats` filenames. It does not open those files. It can
+locate the game through its running process, Steam's installation entry in the
+Windows registry, the default Steam folder or a configured game directory.
+If it finds multiple accounts, enter the one you want in settings.
 
 Optional corner OCR reads only the match-stamp crop of foreground Deadlock, in memory.
 If the game window provides blank pixels, the reader tries the same visible corner
 after checking foreground ownership and sampling the corner for obstructions.
 It does not supply items, souls, damage or inventory. It saves no images. OCR is
-off in a fresh install until enabled. Advice requires API roster verification.
+on by default for new installs. Turn off **Read match ID from game corner**
+in settings to disable it. Advice requires API roster verification.
 
 The opt-in `--health-file` playtest report contains local process and status
 information, snapshot freshness and item counts. It omits match IDs, player IDs,

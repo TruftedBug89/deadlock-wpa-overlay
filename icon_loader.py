@@ -1,7 +1,9 @@
 """Read official shop artwork from the disk cache on Tk's thread.
 
 Only the background poll worker downloads artwork, and the cache uses the
-same URL the catalog supplied. An unavailable image leaves the item text.
+same URL the catalog supplied. Valid images are fetched once and reused
+permanently; a changed URL caches separately under its own hash, and an
+unavailable image leaves the item text.
 """
 
 import hashlib
@@ -11,10 +13,8 @@ import time
 import tkinter as tk
 import urllib.request
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
 from urllib.parse import urlsplit
-
-from advisor_api import CACHE_TTL_ASSETS
 
 if TYPE_CHECKING:
     from PIL import ImageTk
@@ -58,7 +58,6 @@ def _cached_file(path: Path) -> Optional[int]:
     except OSError:
         return None
     if (not 0 < stat.st_size <= _MAX_IMAGE_BYTES
-            or time.time() - stat.st_mtime >= CACHE_TTL_ASSETS
             or _INVALID_ART.get(path) == stat.st_mtime_ns):
         return None
     return stat.st_mtime_ns
@@ -96,6 +95,12 @@ def _download_icon(url: str, target: Path) -> bool:
         return False
 
 
+def is_cached(image_url: Optional[str]) -> bool:
+    """Return True when a valid image file for this URL is already on disk."""
+    path = _cache_path(image_url)
+    return path is not None and _cached_file(path) is not None
+
+
 def can_prewarm(image_url: Optional[str]) -> bool:
     """Skip cached art and retry failed requests at most every five minutes."""
     path = _cache_path(image_url)
@@ -114,6 +119,30 @@ def prewarm_icon(image_url: Optional[str]) -> bool:
         return True
     _RETRY_AT[image_url] = time.monotonic() + 300
     return False
+
+
+def sync_catalog_icons(
+    urls: Iterable[Optional[str]],
+    *,
+    on_progress: Optional[Callable[[], None]] = None,
+    stop_event=None,
+) -> int:
+    """Download every missing official catalog icon once and return the count saved."""
+    saved = 0
+    seen: set[str] = set()
+    for url in urls:
+        if stop_event is not None and stop_event.is_set():
+            break
+        if not isinstance(url, str) or url in seen:
+            continue
+        seen.add(url)
+        if not can_prewarm(url):
+            continue
+        if prewarm_icon(url):
+            saved += 1
+            if on_progress is not None:
+                on_progress()
+    return saved
 
 
 def get_item_photo(image_url: Optional[str], size: int) -> "Optional[ImageTk.PhotoImage]":

@@ -23,7 +23,7 @@ class StatusBadgeView(tk.Frame):
         **kwargs,
     ):
         super().__init__(parent, bg=BG, highlightthickness=0, bd=0, **kwargs)
-        self._scale = max(0.75, min(2.0, float(scale or 1.0)))
+        self._scale = max(0.75, min(3.0, float(scale or 1.0)))
         self._dot_lbl: Optional[tk.Label] = None
         self._title_lbl: Optional[tk.Label] = None
         self._sub_lbl: Optional[tk.Label] = None
@@ -37,19 +37,19 @@ class StatusBadgeView(tk.Frame):
         row.place(relx=0.5, rely=0.5, anchor="center")
 
         self._dot_lbl = tk.Label(
-            row, text="●", fg=dot_color, bg=BG, font=(theme.FONT, self._px(7, 5)),
+            row, text="●", fg=dot_color, bg=BG, font=(theme.FONT, -self._px(9, 7)),
             bd=0, padx=0, pady=0
         )
         self._dot_lbl.pack(side="left", padx=(0, self._px(5)))
 
         self._title_lbl = tk.Label(
             row, text=title, fg=TITLE_FG, bg=BG,
-            font=(theme.FONT, self._px(8, 6), "bold"), bd=0, padx=0, pady=0
+            font=(theme.FONT, -self._px(11, 8), "bold"), bd=0, padx=0, pady=0
         )
         self._title_lbl.pack(side="left")
 
         self._sub_lbl = tk.Label(
-            row, text=subtitle, fg=SUB_FG, bg=BG, font=(theme.FONT, self._px(7, 5)),
+            row, text=subtitle, fg=SUB_FG, bg=BG, font=(theme.FONT, -self._px(9, 7)),
             bd=0, padx=0, pady=0
         )
         if subtitle:

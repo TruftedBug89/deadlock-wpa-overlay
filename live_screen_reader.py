@@ -135,8 +135,11 @@ def header_is_genuine(frame_rgb: np.ndarray, header: TemplateHit, engine) -> boo
     """Confirm that a heading match really reads as ``WPA ITEMS``."""
     if header.score >= _HEADER_EXACT_SCORE:
         return True
-    x0, y0 = max(0, int(header.x)), max(0, int(header.y))
-    x1, y1 = min(frame_rgb.shape[1], x0 + max(2, int(header.width))), min(frame_rgb.shape[0], y0 + max(2, int(header.height)))
+    pad = 4
+    x0 = max(0, int(header.x) - pad)
+    y0 = max(0, int(header.y) - pad)
+    x1 = min(frame_rgb.shape[1], int(header.x) + max(2, int(header.width)) + pad)
+    y1 = min(frame_rgb.shape[0], int(header.y) + max(2, int(header.height)) + pad)
     crop = frame_rgb[y0:y1, x0:x1]
     if crop.size == 0:
         return False
@@ -200,12 +203,14 @@ def _locate_header_via_ocr(frame_rgb: np.ndarray, engine) -> Optional[TemplateHi
                 for word in line.words:
                     if "WPA" in word.text.upper():
                         r = word.bounding_rect
+                        est_width = max(104, int(r.width * 3.0))
+                        est_scale = round(max(0.75, min(2.0, est_width / 104.0)), 2)
                         return TemplateHit(
                             x=int(r.x),
                             y=int(r.y),
                             score=0.92,
-                            scale=1.0,
-                            width=max(104, int(r.width * 3.0)),
+                            scale=est_scale,
+                            width=est_width,
                             height=max(27, int(r.height)),
                         )
     except Exception:
@@ -219,7 +224,7 @@ def _detect_empty_state(image_or_frame: np.ndarray, header_or_engine, maybe_engi
         return None
     if maybe_engine is not None:
         header, engine = header_or_engine, maybe_engine
-        y0, y1 = int(header.y + header.height), min(image_or_frame.shape[0], int(header.y + header.height * 7.5))
+        y0, y1 = max(0, int(header.y + header.height)), min(image_or_frame.shape[0], int(header.y + header.height * 7.5))
         x0, x1 = max(0, int(header.x - header.width * 0.50)), min(image_or_frame.shape[1], int(header.x + header.width * 8.5))
         if y1 <= y0 or x1 <= x0:
             return None
@@ -248,7 +253,8 @@ def _recover_cards_from_row_ocr(
     restrict_to: Optional[Iterable[str]] = None,
 ) -> List[CardRead]:
     """Recover items directly from whole-row OCR when box segmentation misses."""
-    res = _run_ocr(Image.fromarray(row_rgb, mode="RGB"), engine)
+    upscale = 2.0
+    res = _run_ocr(Image.fromarray(row_rgb, mode="RGB"), engine, upscale=upscale)
     if not res or not res.lines:
         return []
     candidates = []
@@ -261,8 +267,13 @@ def _recover_cards_from_row_ocr(
             required = _RESTRICTED_MIN_SCORE if restrict_to is not None else _MIN_MATCH_SCORE
             if item and score >= required:
                 r = line.words[0].bounding_rect
-                box = CardBox(x=int(r.x), y=int(r.y), w=int(r.width), h=int(r.height))
-                candidates.append((r.x, CardRead(index=0, box=box, raw_text=line.text, cleaned_text=cleaned, item=item, score=score, ambiguous=amb)))
+                box = CardBox(
+                    x=int(r.x / upscale),
+                    y=int(r.y / upscale),
+                    w=max(1, int(r.width / upscale)),
+                    h=max(1, int(r.height / upscale)),
+                )
+                candidates.append((box.x, CardRead(index=0, box=box, raw_text=line.text, cleaned_text=cleaned, item=item, score=score, ambiguous=amb)))
     candidates.sort(key=lambda p: p[0])
     cards: List[CardRead] = []
     last_x = -999
@@ -335,11 +346,11 @@ def read_live_wpa_screen(
             if header is None:
                 return ScreenReadResult(status="not_visible", frame_method=frame.method, error="WPA ITEMS heading not found")
 
+        if not header_is_genuine(frame.rgb, header, engine):
+            return ScreenReadResult(status="not_visible", header=header, frame_method=frame.method, error="WPA ITEMS heading is not legible at the matched position")
         empty_reason = _detect_empty_state(frame.rgb, header, engine)
         if empty_reason:
             return ScreenReadResult(status=empty_reason, header=header, frame_method=frame.method, frame=frame)
-        if not header_is_genuine(frame.rgb, header, engine):
-            return ScreenReadResult(status="not_visible", header=header, frame_method=frame.method, error="WPA ITEMS heading is not legible at the matched position")
         region = _row_region(frame, header)
         if row_region_is_clipped(region, header):
             return ScreenReadResult(status="not_visible", header=header, frame_method=frame.method, region=region, error="WPA ITEMS row is clipped at the window edge")
@@ -355,20 +366,25 @@ def read_live_wpa_screen(
 
     boxes = detect_statlocker_cards(row, header.scale if header else 1.0, max_cards=5)
     gray = row.astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    alt = detect_card_boxes(gray, max_cards=5)
+    if not region_override:
+        alt = filter_plausible_cards(alt, header)
     if not boxes:
-        boxes = filter_plausible_cards(detect_card_boxes(gray, max_cards=5), header)
+        boxes = alt
 
     cards = _ocr_card_row(row, boxes, engine, preferred_names, catalog_items, restrict_to)
-    if not any(card.name for card in cards):
-        recovered = _recover_cards_from_row_ocr(row, engine, preferred_names, catalog_items, restrict_to)
-        if any(c.name for c in recovered):
-            cards = recovered
-        else:
-            alt = filter_plausible_cards(detect_card_boxes(gray, max_cards=5), header)
-            if alt and alt != boxes:
-                alt_cards = _ocr_card_row(row, alt, engine, preferred_names, catalog_items, restrict_to)
-                if any(c.name for c in alt_cards):
-                    cards = alt_cards
+    resolved_count = len({c.name.lower() for c in cards if c.name})
+    if not cards or any(not c.name for c in cards):
+        if alt and alt != boxes:
+            alt_cards = _ocr_card_row(row, alt, engine, preferred_names, catalog_items, restrict_to)
+            alt_resolved = len({c.name.lower() for c in alt_cards if c.name})
+            if alt_resolved > resolved_count:
+                cards = alt_cards
+                resolved_count = alt_resolved
+        if resolved_count == 0:
+            recovered = _recover_cards_from_row_ocr(row, engine, preferred_names, catalog_items, restrict_to)
+            if any(c.name for c in recovered):
+                cards = recovered
 
     if not any(card.name for card in cards):
         card_all = " ".join((c.raw_text or "") for c in cards).lower()
@@ -389,4 +405,4 @@ def read_live_wpa_screen(
 def read_live_wpa_items(catalog_items: Sequence[dict]) -> Tuple[bool, List[str]]:
     """Backwards-compatible wrapper: ``(is_empty_state, item_names)``."""
     result = read_live_wpa_screen(catalog_items)
-    return (result.status == "empty", result.names)
+    return (result.status.startswith("empty"), result.names)

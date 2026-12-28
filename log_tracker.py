@@ -115,7 +115,10 @@ class MatchLogTracker:
         self._sold.clear()
         self._kills = 0
         self._deaths = 0
+        self._friendly_team = None
         self._enemy_lead = False
+        self._last_event = None
+        self._hero_id = None
         self._enemy_heroes.clear()
         self._ally_heroes.clear()
 
@@ -168,16 +171,17 @@ class MatchLogTracker:
         return value
 
     def _parse_line(self, line: str) -> None:
-        if _FEED_PREFIX in line:
-            timestamp = self._parse_timestamp(line)
-            if timestamp is not None:
-                self._last_event = timestamp
+        timestamp = self._parse_timestamp(line)
+        if _FEED_PREFIX in line and timestamp is not None:
+            self._last_event = timestamp
 
         if "kind=match_start" in line:
             match = _MATCH_START_RE.search(line)
             if match:
                 self._reset_match()
                 self._match_id = match.group(1)
+                if timestamp is not None:
+                    self._last_event = timestamp
                 return
 
         if any(marker in line for marker in _MATCH_END_MARKERS):
@@ -191,6 +195,8 @@ class MatchLogTracker:
                 if self._match_id is not None:
                     self._reset_match()
                 self._match_id = curr_match
+                if timestamp is not None:
+                    self._last_event = timestamp
 
         clock = _CLOCK_RE.search(line)
         if clock:
@@ -204,6 +210,10 @@ class MatchLogTracker:
                 self._enemy_heroes.add(hero)
             else:
                 self._ally_heroes.add(hero)
+
+        build = _HERO_BUILD_RE.search(line)
+        if build:
+            self._hero_id = int(build.group(1))
 
         if "/self" not in line:
             return
@@ -241,7 +251,7 @@ class MatchLogTracker:
 
     def _snapshot(self) -> LogSnapshot:
         match_id = self._match_id
-        if match_id and not is_process_running("deadlock.exe"):
+        if match_id and not any(is_process_running(name) for name in ("deadlock.exe", "project8.exe")):
             self._reset_match()
             match_id = None
         if match_id and self._last_event is not None:

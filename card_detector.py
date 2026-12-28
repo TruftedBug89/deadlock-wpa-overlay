@@ -281,8 +281,10 @@ def detect_statlocker_cards(
     weights = np.array([0.299, 0.587, 0.114], dtype=np.float32)
     gray = row_rgb[:card_h, :max_w].astype(np.float32) @ weights
 
-    y_min = int(round(15.0 * scale))
-    y_max = int(round(165.0 * scale))
+    y_min = min(card_h - 1, int(round(15.0 * scale)))
+    y_max = min(card_h, int(round(165.0 * scale)))
+    if y_max <= y_min:
+        return []
     bg_est = float(np.percentile(gray, 15)) if gray.size > 0 else 30.0
     thresh_val = max(28.0, min(50.0, bg_est + 14.0))
     active = (gray[y_min:y_max, :] > thresh_val).mean(axis=0)
@@ -346,9 +348,15 @@ def detect_statlocker_cards(
 
     count = min(count, max_cards)
     boxes: List[CardBox] = []
+    if count >= 2 and len(spans) == count:
+        cuts = [0] + [(spans[i - 1][1] + spans[i][0]) // 2 for i in range(1, count)] + [max_w]
+        for left, right in zip(cuts[:-1], cuts[1:]):
+            if right - left > 20:
+                boxes.append(CardBox(x=int(left), y=0, w=int(right - left), h=card_h, activity=1.0))
+        return boxes
     for i in range(count):
         bx = int(i * stride)
-        bw = min(card_w, max_w - bx)
+        bw = max_w - bx if count == 1 else min(card_w, max_w - bx)
         if bw > 20:
             boxes.append(CardBox(x=bx, y=0, w=bw, h=card_h, activity=1.0))
     return boxes

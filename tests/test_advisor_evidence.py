@@ -202,3 +202,33 @@ def test_invalid_counts_are_unknown(bad):
 def test_unique_buyers_are_not_a_pick_rate():
     assert pick_rate({"players": 700, "matches": 1000}) == 0
     assert pick_rate({"matches": 1000, "_pool_matches": 10000}) == .1
+
+
+def test_counter_picks_avoid_double_counting_upgraded_slots_and_allow_preview_upgrades():
+    from advisor_evidence import counter_picks
+    from models import MatchContext
+    from recommendation_queue import RecommendationQueue
+
+    ev = {"accepted": True, "enemy": {"matches": 500}, "enemy_hero_ids": [2], "enemy_rate": 0.6}
+    # 3 owned weapon items (1, 2, 3); main recommendation 10 upgrades 1; counter 11 is weapon.
+    owned = [1, 2, 3]
+    categories = {i: "weapon" for i in (1, 2, 3, 10, 11, 12)}
+    counter_open = replace(candidate(item_id=11, name="Weapon Counter", category="weapon", cost=1600),
+                           counter_gain=0.05, counter_enemy="Seven", evidence=ev)
+    live_picks = counter_picks(
+        [counter_open], MatchContext(bank=5000), 20000, owned, categories,
+        exclude_ids=[10], queue=RecommendationQueue(lambda: 0.0), owner=(1,),
+        reserved_components={1},
+    )
+    assert [item.item_id for item in live_picks] == [11]
+
+    # Preview mode with 4/4 weapon slots: counter upgrade replacing 1 is still legal.
+    counter_upgrade = replace(
+        candidate(item_id=12, name="Counter Upgrade", category="weapon", cost=3200),
+        replaces_ids=(1,), counter_gain=0.05, counter_enemy="Seven", evidence=ev,
+    )
+    preview_picks = counter_picks(
+        [counter_upgrade], MatchContext(), 20000, [1, 2, 3, 4],
+        {i: "weapon" for i in (1, 2, 3, 4, 12)}, exclude_ids=[], preview=True,
+    )
+    assert [item.item_id for item in preview_picks] == [12]

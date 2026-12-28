@@ -29,6 +29,32 @@ def test_crlf_sse_retains_a_complete_single_tick(monkeypatch):
     assert snapshot.players[0].gold == 1000
 
 
+def test_failed_join_uses_matching_public_relay_sequentially(monkeypatch):
+    directory = live_match.broadcast_directory
+    monkeypatch.setattr(directory, "_routes", {})
+    route = "http://relay.valve.net/demo/example"
+    calls = []
+
+    def respond(request, **kwargs):
+        calls.append(request.full_url)
+        if request.full_url == directory.DIRECTORY:
+            return io.BytesIO(json.dumps([
+                {"match_id": 8, "broadcast_url": route + "wrong"},
+                {"match_id": 7, "broadcast_url": "https://example.org/untrusted"},
+                {"match_id": 7, "broadcast_url": route},
+            ]).encode())
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        if "match_id" in params:
+            return io.BytesIO(b'event: error\ndata: {"status":502}\n\n')
+        assert params["broadcast_url"] == [route]
+        return io.BytesIO(sse(stream_rows()))
+
+    monkeypatch.setattr(live_match.urllib.request, "urlopen", respond)
+    assert live_match.fetch_live_snapshot(7).tick == 10
+    assert live_match.fetch_live_snapshot(7).tick == 10
+    assert len(calls) == 4
+
+
 def test_flex_rows_use_the_players_team_and_bounded_tick_lag(monkeypatch):
     tick = 2 * live_match.FLEX_MAX_TICK_LAG
     teams = [dict(tick=tick - 2, entity_index=0, m_iTeamNum=2, row_kind="team", flex_mask=0),
@@ -153,3 +179,85 @@ def test_replayed_old_tick_is_not_made_fresh_by_receiving_it_again(monkeypatch):
 def test_malformed_inventory_is_unknown_not_partially_empty():
     assert live_match.parse_item_ids([123, "invalid"]) is None
     assert live_match.parse_item_ids([0, "0000000000000000"]) == []
+
+
+def test_midstream_timeout_preserves_relay_starting_and_incomplete_roster(monkeypatch):
+    class TimeoutStream:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def __iter__(self):
+            return self
+        def __next__(self):
+            item = next(self._lines)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+    monkeypatch.setattr(
+        live_match.urllib.request, "urlopen",
+        lambda *a, **kw: TimeoutStream([b"event: status\n", b"data: {}\n", b"\n", TimeoutError("timed out")]),
+    )
+    assert live_match.fetch_live_snapshot(7) is None
+    assert live_match.last_broadcast_read() == ("relay_starting", None)
+
+    partial = [
+        line.encode() + b"\n"
+        for line in ("data: " + json.dumps(stream_rows(1)[0]), "")
+    ]
+    monkeypatch.setattr(
+        live_match.urllib.request, "urlopen",
+        lambda *a, **kw: TimeoutStream(partial + [TimeoutError("timed out")]),
+    )
+    assert live_match.fetch_live_snapshot(7) is None
+    assert live_match.last_broadcast_read() == ("incomplete_roster", None)
+
+
+def test_unterminated_terminal_event_at_eof_is_delivered(monkeypatch):
+    monkeypatch.setattr(
+        live_match.urllib.request, "urlopen",
+        lambda *a, **kw: io.BytesIO(b'event: error\ndata: {"status":502}'),
+    )
+    assert live_match.fetch_live_snapshot(7) is None
+    assert live_match.last_broadcast_read() == ("relay_error", 502)
+
+
+def test_miss_cache_preserves_last_broadcast_read(monkeypatch):
+    live_match._CACHE.clear()
+    live_match._LAST_TICK.clear()
+    live_match._MISSES.clear()
+    live_match._MISS_RESULTS.clear()
+    now = [100.0]
+    monkeypatch.setattr(live_match, "_now", lambda: now[0])
+    monkeypatch.setattr(
+        live_match.urllib.request, "urlopen",
+        lambda *a, **kw: io.BytesIO(b'event: error\ndata: {"status":502}\n\n'),
+    )
+    assert live_match.get_live_snapshot(7) is None
+    assert live_match.last_broadcast_read() == ("relay_error", 502)
+    now[0] = 101.0
+    assert live_match.get_live_snapshot(7) is None
+    assert live_match.last_broadcast_read() == ("relay_error", 502)
+    live_match.clear_live_cache(7)
+
+
+def test_replayed_tick_rejection_does_not_report_ready(monkeypatch):
+    live_match._CACHE.clear()
+    live_match._LAST_TICK.clear()
+    live_match._MISSES.clear()
+    live_match._MISS_RESULTS.clear()
+    live_match._LAST_TICK[7] = 10
+    monkeypatch.setattr(live_match, "_now", lambda: 20.0)
+
+    def stale_fetch(*_args, **_kwargs):
+        live_match._READ_STATE.result = ("ready", None)
+        return live_match.LiveSnapshot(7, tick=10, fetched_at=20.0)
+
+    monkeypatch.setattr(live_match, "fetch_live_snapshot", stale_fetch)
+    assert live_match.get_live_snapshot(7) is None
+    assert live_match.last_broadcast_read()[0] != "ready"
+    live_match.clear_live_cache(7)
+    live_match._LAST_TICK.clear()

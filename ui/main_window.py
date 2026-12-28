@@ -78,6 +78,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         self._forced_visible = False
         self._parked = True
         self._styles_applied = False
+        self._style_job = None
         self._anchor_origin: Optional[Tuple[int, int]] = None
         self._is_locked = bool(config.clickthrough)
         self._drag_handler = WindowDragHandler(self)
@@ -94,6 +95,8 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         self._connection_request = None
         self._worker_connection = None
         self._icon_refresh = threading.Event()
+        self._icon_sync_thread: Optional[threading.Thread] = None
+        self._icon_sync_done = False
         self._worker: Optional[threading.Thread] = None
         self._settings = None
         self._hover_controls = None
@@ -128,9 +131,10 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         if self.hotkey_mgr is not None:
             self._setup_hotkeys()
 
-        self.root.after(120, self._apply_win32_styles)
         self.root.after(100, self._drain_queue)
         self.root.after(1000, self._ui_tick)
+        self._schedule_win32_styles(120)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self._worker = None
         if enable_worker:
@@ -147,20 +151,42 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         self.root.bind("<Escape>", lambda _e: self.hide_overlay())
 
     def _setup_hotkeys(self) -> None:
+        def dispatch(fn):
+            if self._stop_event.is_set():
+                return
+            try:
+                self.root.after(0, fn)
+            except (RuntimeError, tk.TclError):
+                pass
+
         for idx, vk, fn in [(4, VK_F6, self.cycle_hero), (0, VK_F7, self.toggle_auto_hide),
                             (1, VK_F8, self.toggle_layout), (2, VK_F9, self.toggle_lock),
                             (3, VK_F10, self.toggle_visibility)]:
-            self.hotkey_mgr.register(idx, vk, lambda f=fn: self.root.after(0, f))
+            self.hotkey_mgr.register(idx, vk, lambda f=fn: dispatch(f))
         self.hotkey_mgr.start()
 
+    def _schedule_win32_styles(self, delay_ms: int) -> None:
+        if self._styles_applied or self._stop_event.is_set():
+            return
+        if self._style_job is not None:
+            try:
+                self.root.after_cancel(self._style_job)
+            except Exception:
+                pass
+        try:
+            self._style_job = self.root.after(delay_ms, self._apply_win32_styles)
+        except Exception:
+            self._style_job = None
+
     def _apply_win32_styles(self) -> None:
+        self._style_job = None
         try:
             if self._stop_event.is_set():
                 return
             if self._parked:
                 # Not onscreen (or hidden again): wait for the next show.
                 if not self._styles_applied:
-                    self.root.after(500, self._apply_win32_styles)
+                    self._schedule_win32_styles(500)
                 return
             if not self._styles_applied:
                 # The first styles application must come AFTER the first
@@ -169,6 +195,8 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
                 # forever. Pump a full update first so paint is guaranteed.
                 self.root.update()
                 self.root.update_idletasks()
+            if self._stop_event.is_set() or self._parked:
+                return
             self._hwnd = make_overlay(self.root.winfo_id(), clickthrough=self._is_locked)
             self._styles_applied = True
             if self._hover_controls:
@@ -185,6 +213,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
             slots,
             self._scale,
             show_timer=bool(getattr(self.config, "show_timer", False)),
+            offline=bool(getattr(self._current_state, "is_offline", False)),
         )
 
     def _metrics_for(self, slots: int):
@@ -223,9 +252,12 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         save_config(self.config)
         self._forced_visible = True
         self._user_hidden = False
-        if self._content_kind != "hidden":
-            self._position_window(self._metrics)
-            self._update_visibility()
+        if self._content_kind == "hidden":
+            self._content_kind = None
+            self._render_content()
+            self.show_feedback("TOP RIGHT", "#38bdf8", 1400)
+        else:
+            visibility.present(self, self._metrics)
 
     def set_position(self, corner: str) -> None:
         """Tray: dock to a named corner of the current monitor."""
@@ -237,16 +269,33 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         self._render_content()
         self.show_feedback(applied.replace("_", " ").upper(), "#38bdf8", 1400)
 
+    def _set_locked(self, locked: bool, persist: bool = True) -> None:
+        self._is_locked = bool(locked)
+        self.config.clickthrough = self._is_locked
+        if persist:
+            save_config(self.config)
+        self.container.config(
+            highlightthickness=0 if self._is_locked else 1,
+            highlightbackground="#f59e0b",
+        )
+        if self._hover_controls:
+            self._hover_controls.sync_clickthrough()
+        self._sync_settings()
+
+    def _sync_settings(self) -> None:
+        if self._settings is not None:
+            sync = getattr(self._settings, "sync_from_config", None)
+            if callable(sync):
+                sync()
+
     def begin_move(self) -> None:
         """Tray / F9: unlock and make sure there is something on screen to grab."""
         if self._is_locked:
-            self.toggle_lock()
+            self._set_locked(False)
         self._forced_visible = True
         self._user_hidden = False
         if self._content_kind == "hidden":
             self._content_kind = None
-        self._render_content()
-        self._update_visibility()
         self.show_feedback("MOVE", "#f59e0b")
 
     # ------------------------------------------------------------- visibility
@@ -276,15 +325,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
 
     # ------------------------------------------------------------------ modes
     def toggle_lock(self) -> None:
-        self._is_locked = not self._is_locked
-        self.config.clickthrough = self._is_locked
-        save_config(self.config)
-        self.container.config(
-            highlightthickness=0 if self._is_locked else 1,
-            highlightbackground="#f59e0b",
-        )
-        if self._hover_controls:
-            self._hover_controls.sync_clickthrough()
+        self._set_locked(not self._is_locked)
         self.show_feedback("MOVE" if not self._is_locked else "LOCK", "#f59e0b" if not self._is_locked else "#22c55e")
 
     def toggle_layout(self) -> None:
@@ -292,6 +333,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         save_config(self.config)
         self._content_kind = None
         self._render_content()
+        self._sync_settings()
 
     def set_scale(self, value: float, persist=True, feedback=True) -> None:
         """Resize the whole HUD: cards, icons, gaps and every font."""
@@ -306,6 +348,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
             save_config(self.config)
         self._content_kind = None
         self._render_content()
+        self._sync_settings()
         if feedback:
             self.show_feedback(f"SIZE {int(round(value * 100))}%", theme.ACCENT)
 
@@ -316,12 +359,18 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         save_config(self.config)
         self._content_kind = None
         self._render_content()
+        self._sync_settings()
 
     def open_settings(self) -> None:
         if self._settings is not None:
-            self._settings.window.lift()
-            self._settings.window.focus_force()
-            return
+            try:
+                if self._settings.window.winfo_exists():
+                    self._settings.window.lift()
+                    self._settings.window.focus_force()
+                    return
+            except tk.TclError:
+                pass
+            self._settings = None
         from ui.overlay_settings import SettingsPanel
         self._settings = SettingsPanel(self)
         if self._current_state.scan_status in (
@@ -329,6 +378,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         ):
             if "Match" in self._settings.tab_buttons:
                 self._settings.select_tab("Match")
+        self._update_visibility()
 
     def cycle_hero(self) -> None:
         # SQLite stays on the worker thread; the UI only asks for the change.
@@ -347,7 +397,7 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
         token = self._preview_token
 
         def _end_preview():
-            if token != self._preview_token:
+            if self._stop_event.is_set() or token != self._preview_token:
                 return
             self._preview_clear_event.set()
             self._wake_event.set()
@@ -370,6 +420,12 @@ class OverlayWindow(RenderMixin, StateUpdatesMixin):
     # --------------------------------------------------------------- lifecycle
     def close(self) -> None:
         self._stop_event.set()
+        if self._style_job is not None:
+            try:
+                self.root.after_cancel(self._style_job)
+            except Exception:
+                pass
+            self._style_job = None
         if self._hover_controls:
             self._hover_controls.close()
         if self._settings:

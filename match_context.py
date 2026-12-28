@@ -46,16 +46,24 @@ def damage_share(mine: int, team: int) -> Optional[float]:
     return max(0.0, min(1.0, mine_value / team_value))
 
 
+_STEAM64_BASE = 76561197960265728
+
+
 def _account(player) -> Optional[int]:
     value = getattr(player, "account_id", None)
     return int(value) if value else None
 
 
 def find_player(players: Sequence, account_id: Optional[int], hero_id: Optional[int]):
-    """Locate the local player by account id first, then by hero id."""
+    """Locate the local player by account id (or SteamID64) first, then by hero id."""
     if account_id is not None:
+        target = int(account_id)
         for player in players:
-            if _account(player) == int(account_id):
+            if _account(player) == target:
+                return player
+        steam64 = _STEAM64_BASE + target
+        for player in players:
+            if getattr(player, "steam_id", None) == steam64:
                 return player
     if hero_id is not None:
         for player in players:

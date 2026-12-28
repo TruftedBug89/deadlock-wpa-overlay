@@ -1,8 +1,31 @@
 """HUD presentation formatting: status badges, timers, and tray status."""
 
 import time
+from dataclasses import replace
 from typing import Optional, Tuple
 from models import GameState, OverlayConfig
+
+OFFLINE_STATUSES = ("unknown", "connecting", "broadcast_unavailable", "error", "needs_match")
+
+
+def retain_offline_state(previous: GameState, incoming: GameState) -> GameState:
+    """Keep the last live match items visible with an offline flag after a disconnect."""
+    has_live_items = bool(
+        previous.is_in_match
+        and previous.match_id
+        and (previous.recommended_items or previous.build_plan or previous.replacement)
+    )
+    same_match = not incoming.match_id or incoming.match_id == previous.match_id
+    if has_live_items and incoming.scan_status in OFFLINE_STATUSES and same_match:
+        return replace(
+            previous,
+            scan_status=incoming.scan_status,
+            last_error=incoming.last_error,
+            valid_until=None,
+            is_offline=True,
+            generated_at=incoming.generated_at or previous.generated_at,
+        )
+    return incoming
 
 
 def inventory_status(state: GameState) -> str:
@@ -111,6 +134,8 @@ def get_desired_content(
 def format_tray_text(state: GameState) -> str:
     """Format tooltip text for the system tray icon."""
     if state.recommended_items:
+        if state.is_offline:
+            return f"Deadlock WPA - offline ({len(state.recommended_items)} last items)"
         names = ", ".join(item.name for item in state.recommended_items[:3])
         return f"Deadlock WPA - {len(state.recommended_items)} items: {names}"
     return "Deadlock WPA - scan error" if state.scan_status == "error" else "Deadlock WPA - idle"

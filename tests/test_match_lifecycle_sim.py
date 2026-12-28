@@ -35,7 +35,8 @@ def test_no_game_match_lifecycle_through_real_overlay_pipeline():
     assert report["restarted"]["hero"] == "Test Enemy"
     assert report["restarted"]["next"] == ("Mystic Sign", 1, 500)
     assert all(name != "Talon Trick" for name, _tier, _cost in report["restarted"]["items"])
-    assert report["hud"]["ended_kind"] == "status"
+    assert report["hud"]["ended_kind"] == "items"
+    assert report["hud"]["ended_offline"] is True
     assert report["hud"]["restarted_kind"] == "items"
     assert report["source"] == {
         "class": "AdvisorDataSource",

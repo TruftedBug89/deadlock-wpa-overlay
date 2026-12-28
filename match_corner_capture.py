@@ -68,9 +68,9 @@ def capture_corner():
     crop_h = max(54, min(140, int(height * .06)))
     x, y = width - crop_w, height - crop_h
     frame = _copy_crop(user, gdi, hwnd, x, y, crop_w, crop_h)
-    if frame is None or not frame.any():
+    if frame is None or not frame.any() or (hasattr(frame, "std") and float(frame.std()) < 2.0):
         frame = _visible_corner(user, gdi, hwnd, x, y, crop_w, crop_h)
-    if frame is None or not frame.any():
+    if frame is None or not frame.any() or (hasattr(frame, "std") and float(frame.std()) < 2.0):
         _STATUS = "Game corner capture unavailable; enter the match ID in settings."
         return None
     _STATUS = "Game corner captured; reading the match ID."

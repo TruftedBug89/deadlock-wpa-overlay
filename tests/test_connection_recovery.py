@@ -183,3 +183,33 @@ def test_visible_corner_uses_client_coordinates_and_skips_obstruction(monkeypatc
     win.WindowFromPoint = lambda point: 90 if point.x > 4050 else 42
     assert capture._visible_corner(win, None, 42, 1700, 1000, 220, 80) is None
     assert len(copies) == 1
+
+
+def test_cooldown_preserves_needs_account_status_and_reason(monkeypatch):
+    now = [10.0]
+    monkeypatch.setattr(advisor_live.time, "monotonic", lambda: now[0])
+    other_player = live_match.LivePlayer(9999, 2, 1, 1000, gold=500, owned_item_ids=[])
+    other_snap = live_match.LiveSnapshot(9002, [other_player], tick=100, fetched_at=0)
+    advisor = source(monkeypatch, corner=9002, fetcher=lambda _: other_snap)
+    assert advisor._live_state() is None
+    assert advisor._live_status == "needs_account"
+    assert "does not contain your account" in advisor._live_reason
+    now[0] = 20.0
+    assert advisor._live_state() is None
+    assert advisor._live_status == "needs_account"
+    assert "does not contain your account" in advisor._live_reason
+
+
+def test_uniform_window_dc_falls_back_to_visible_corner(monkeypatch):
+    import numpy as np
+    import match_corner_capture as capture
+
+    uniform = np.full((54, 200, 3), 24, dtype=np.uint8)
+    real = np.zeros((54, 200, 3), dtype=np.uint8)
+    real[10:20, 10:30] = 255
+    monkeypatch.setattr(capture, "_configure", lambda *_: None)
+    monkeypatch.setattr(capture, "game_window", lambda *_: (42, 1920, 1080))
+    monkeypatch.setattr(capture, "_copy_crop", lambda *_: uniform)
+    monkeypatch.setattr(capture, "_visible_corner", lambda *_: real)
+    frame = capture.capture_corner()
+    assert frame is real

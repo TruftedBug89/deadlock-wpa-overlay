@@ -19,7 +19,10 @@ from PIL import Image, ImageOps
 
 from ocr_engine import _get_ocr_engine, run_ocr
 
-_MATCH_RE = re.compile(r"MATCH(?:\s+ID)?\s*[:;#]\s*([0-9OQ](?:[0-9OQ ]{6,14})[0-9OQ])", re.IGNORECASE)
+_MATCH_RE = re.compile(
+    r"MATCH(?:\s+ID)?(?:\s*[:;#.\-]\s*|\s+)([0-9OQ](?:[0-9OQ ]{5,14})[0-9OQ])",
+    re.IGNORECASE,
+)
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict = {"code": None, "at": 0.0}
 CACHE_TTL_S = 5.0
@@ -44,6 +47,11 @@ class _BMIH(ctypes.Structure):
 
 def _to_rgb(dc, bmp, width: int, height: int) -> Optional[np.ndarray]:
     gdi32 = ctypes.windll.gdi32
+    gdi32.GetDIBits.argtypes = [
+        wintypes.HDC, wintypes.HANDLE, wintypes.UINT, wintypes.UINT,
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+    ]
+    gdi32.GetDIBits.restype = ctypes.c_int
     bmi = _BMIH()
     bmi.biSize = ctypes.sizeof(_BMIH)
     bmi.biWidth = width
@@ -77,6 +85,8 @@ def _strip(frame: np.ndarray) -> Image.Image:
 
 def parse_match_code(frame: np.ndarray) -> Optional[int]:
     """OCR the corner strip; return the numeric match id or None."""
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return None
     strip = ImageOps.autocontrast(ImageOps.grayscale(_strip(frame)), cutoff=1)
     votes: List[str] = []
     engine = _get_ocr_engine()

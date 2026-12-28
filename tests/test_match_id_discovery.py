@@ -69,3 +69,15 @@ def test_missing_account_requests_setup_without_network(monkeypatch):
     source = AdvisorDataSource(require_match=True)
     assert source._live_state() is None
     assert source._live_status == "needs_account"
+
+
+def test_seven_digit_and_colonless_match_code_are_parsed(monkeypatch):
+    responses = iter(["MATCH 1369977", "MATCH. 1369977"] + [""] * 7)
+    monkeypatch.setattr(reader, "_get_ocr_engine", lambda: object())
+    monkeypatch.setattr(reader, "run_ocr", lambda *_: SimpleNamespace(
+        lines=[SimpleNamespace(text=next(responses))]))
+    assert reader.parse_match_code(np.zeros((54, 172, 3), dtype=np.uint8)) == 1369977
+
+
+def test_empty_frame_returns_none():
+    assert reader.parse_match_code(np.zeros((0, 0, 3), dtype=np.uint8)) is None

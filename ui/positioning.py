@@ -34,22 +34,30 @@ def dock_bounds(overlay) -> Tuple[Rect, Rect]:
     layouts = get_monitor_layouts()
     if len(layouts) == 1:
         return layouts[0]
+    if not overlay._parked and overlay._anchor_origin is not None:
+        for full, work in layouts:
+            if (full[0], full[1]) == overlay._anchor_origin:
+                return full, work
+    if not overlay._parked:
+        try:
+            wx, wy = int(overlay.root.winfo_x()), int(overlay.root.winfo_y())
+            if wx > -10000:
+                w = max(1, getattr(overlay._metrics, "width", 1))
+                h = max(1, getattr(overlay._metrics, "height", 1))
+                return layouts[monitor_for_rect((wx, wy, wx + w, wy + h), layouts)]
+        except Exception:
+            pass
+    if is_docked(overlay.config):
+        try:
+            game_rect = find_process_window_rect(GAME_EXECUTABLES)
+        except Exception:
+            game_rect = None
+        if game_rect is not None:
+            return layouts[monitor_for_rect(game_rect, layouts)]
     if overlay._anchor_origin is not None:
         for full, work in layouts:
             if (full[0], full[1]) == overlay._anchor_origin:
                 return full, work
-    try:
-        wx, wy = int(overlay.root.winfo_x()), int(overlay.root.winfo_y())
-        if wx > -10000:
-            return layouts[monitor_for_rect((wx, wy, wx + 1, wy + 1), layouts)]
-    except Exception:
-        pass
-    try:
-        game_rect = find_process_window_rect(GAME_EXECUTABLES)
-    except Exception:
-        game_rect = None
-    if game_rect is not None:
-        return layouts[monitor_for_rect(game_rect, layouts)]
     return layouts[0]
 
 

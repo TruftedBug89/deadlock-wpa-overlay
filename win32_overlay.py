@@ -26,10 +26,17 @@ for _function, _arguments, _result in (
     (kernel32.Process32NextW, [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
     (user32.GetForegroundWindow, [], wintypes.HWND),
     (user32.GetAncestor, [wintypes.HWND, wintypes.UINT], wintypes.HWND),
+    (user32.GetParent, [wintypes.HWND], wintypes.HWND),
     (user32.GetWindowThreadProcessId, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD),
     (user32.GetWindowRect, [wintypes.HWND, ctypes.POINTER(wintypes.RECT)], wintypes.BOOL),
     (user32.IsWindowVisible, [wintypes.HWND], wintypes.BOOL),
     (user32.IsIconic, [wintypes.HWND], wintypes.BOOL),
+    (user32.OpenDesktopW, [wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+    (user32.SetThreadDesktop, [wintypes.HANDLE], wintypes.BOOL),
+    (user32.SystemParametersInfoW, [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT], wintypes.BOOL),
+    (user32.GetMonitorInfoW, [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
+    (user32.EnumDisplayMonitors, [wintypes.HDC, ctypes.POINTER(wintypes.RECT), ctypes.c_void_p, ctypes.c_ssize_t], wintypes.BOOL),
+    (user32.EnumWindows, [ctypes.c_void_p, ctypes.c_ssize_t], wintypes.BOOL),
 ):
     _function.argtypes, _function.restype = _arguments, _result
 
@@ -44,6 +51,7 @@ HWND_TOPMOST = wintypes.HWND(-1)
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
 SWP_SHOWWINDOW = 0x0040
 
 user32.SetWindowPos.argtypes = [
@@ -153,7 +161,7 @@ def make_overlay(hwnd: int, clickthrough: bool = True) -> int:
         wintypes.HWND(root_hwnd),
         HWND_TOPMOST,
         0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
     )
     return root_hwnd
 
@@ -234,6 +242,9 @@ def is_process_running(exe_name: str, max_age: float = 2.0) -> bool:
     if cached and (now - cached[0]) < max_age:
         return cached[1]
     result = _scan_processes(exe_name)
+    # Toolhelp can omit the game even when its visible window is accessible.
+    if not result and exe_name.lower() in ("deadlock.exe", "project8.exe"):
+        result = find_process_window_rect((exe_name,)) is not None
     with _PROCESS_LOCK:
         _PROCESS_CACHE[exe_name] = (now, result)
     return result

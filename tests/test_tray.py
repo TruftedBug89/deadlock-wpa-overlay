@@ -37,6 +37,12 @@ class TestTrayManagerConstruction(unittest.TestCase):
         tray.set_status("Deadlock WPA - idle")
         self.assertEqual(tray._icon.title, "Deadlock WPA - idle")
 
+    def test_set_status_truncates_long_tooltip_for_win32_limit(self):
+        tray = TrayManager(self.overlay)
+        tray.set_status("Deadlock WPA - 5 items: " + "A" * 200)
+        self.assertLessEqual(len(tray._icon.title), 120)
+        self.assertTrue(tray._icon.title.endswith("..."))
+
     def test_menu_actions_are_deferred_to_the_tk_thread(self):
         tray = TrayManager(self.overlay)
         menu = tray._icon.menu

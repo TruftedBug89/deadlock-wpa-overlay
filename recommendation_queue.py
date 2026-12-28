@@ -25,7 +25,7 @@ class RecommendationQueue:
 
     def update(self, pool, *, owner, limit, interval=150, owned_ids=(), categories=None,
                inventory_capacity=None):
-        """Refresh valid entries in place; append at most one new entry per review."""
+        """Fill gaps immediately and limit scheduled replacements to one per review."""
         now = self.clock()
         interval = max(60.0, min(600.0, float(interval)))
         limit = max(1, int(limit))
@@ -43,9 +43,13 @@ class RecommendationQueue:
             selected = choose(held)
             invalidated = len(selected) < len(previous)
             due = now - self.state.reviewed_at >= interval
+            needs_affordable = (
+                not any(entry.affordable_now is True for entry in selected)
+                and any(entry.affordable_now is True for entry in pool)
+            )
             action = "held"
-            if due or invalidated or len(selected) < limit:
-                selected, added = self._append_one(selected, pool, choose, limit, due)
+            if due or invalidated or len(selected) < limit or needs_affordable:
+                selected, added = self._reconcile(selected, pool, choose, limit, due, needs_affordable)
                 action = "invalidated" if invalidated else "reviewed" if due else "refilled"
                 if added or due:
                     self.state.reviewed_at = now
@@ -58,32 +62,59 @@ class RecommendationQueue:
         }
         return selected
 
+    @classmethod
+    def _reconcile(cls, held, pool, choose, limit, due, needs_affordable):
+        """Refill open slots first; otherwise make at most one scheduled or affordable swap."""
+        selected, filled = cls._fill_open(held, pool, choose, limit)
+        if needs_affordable and not any(entry.affordable_now is True for entry in selected):
+            selected, swapped = cls._replace_one(selected, pool, choose, limit, affordable_only=True)
+            if swapped:
+                return selected, True
+        if due and not filled:
+            return cls._replace_one(selected, pool, choose, limit, affordable_only=False)
+        return selected, filled
+
     @staticmethod
-    def _append_one(held, pool, choose, limit, due):
+    def _fill_open(held, pool, choose, limit):
+        selected = list(held)
+        ids = {entry.item_id for entry in selected}
+        added = False
+        for outsider in pool:
+            if len(selected) >= limit:
+                break
+            if outsider.item_id in ids:
+                continue
+            proposal = choose(selected + [outsider])
+            if outsider.item_id in {entry.item_id for entry in proposal}:
+                selected = proposal
+                ids = {entry.item_id for entry in selected}
+                added = True
+        if added:
+            selected.sort(key=lambda entry: entry.affordable_now is True, reverse=True)
+        return selected, added
+
+    @staticmethod
+    def _replace_one(held, pool, choose, limit, *, affordable_only):
         ids = {entry.item_id for entry in held}
         for outsider in pool:
             if outsider.item_id in ids:
                 continue
-            remaining = held
-            if len(held) >= limit:
-                if not due:
-                    return held, False
-                weakest = min(held, key=priority)
-                if priority(outsider) <= priority(weakest):
-                    continue
-                remaining = [entry for entry in held if entry.item_id != weakest.item_id]
-            proposal = choose(remaining + [outsider])
-            if due and outsider.item_id not in {entry.item_id for entry in proposal}:
-                # A category can be full even when the overall plan has gaps.
-                for weaker in sorted(held, key=priority):
-                    if priority(outsider) <= priority(weaker):
-                        continue
-                    attempt = choose([entry for entry in held if entry.item_id != weaker.item_id] + [outsider])
-                    if outsider.item_id in {entry.item_id for entry in attempt}:
-                        proposal = attempt
-                        break
-            if outsider.item_id in {entry.item_id for entry in proposal}:
-                # A newly affordable alternative precedes savings-only targets.
-                proposal.sort(key=lambda entry: entry.affordable_now is True, reverse=True)
-                return proposal, True
+            if affordable_only and outsider.affordable_now is not True:
+                continue
+            candidates = (
+                [entry for entry in held if entry.affordable_now is not True]
+                if affordable_only
+                else list(held)
+            )
+            if not candidates:
+                break
+            for weaker in sorted(candidates, key=priority):
+                if not affordable_only and priority(outsider) <= priority(weaker):
+                    break
+                remaining = [entry for entry in held if entry.item_id != weaker.item_id]
+                attempt = choose(remaining + [outsider])
+                if outsider.item_id in {entry.item_id for entry in attempt}:
+                    # A newly affordable alternative precedes savings-only targets.
+                    attempt.sort(key=lambda entry: entry.affordable_now is True, reverse=True)
+                    return attempt, True
         return held, False

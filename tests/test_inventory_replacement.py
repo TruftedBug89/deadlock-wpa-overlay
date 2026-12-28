@@ -81,3 +81,25 @@ def test_size_inference_requires_verified_flex_slots_or_the_known_maximum():
     assert confirmed_capacity(None, 12) == 12
     assert confirmed_capacity(9, 10) is None
     assert confirmed_capacity(11, 10) == 11
+
+
+def test_replacement_handles_missing_meta_and_preserves_context_tags():
+    vitality_held = replace(HELD, category="vitality")
+    vitality_buy = replace(BUY, category="vitality")
+    captured = []
+
+    def to_item(scored):
+        captured.append(scored)
+        return WpaItem(scored.name, item_id=scored.item_id, cost=scored.cost, reason=" / ".join(scored.tags))
+
+    # Missing meta on held/buy returns None safely; non-missing items keep live context tags.
+    assert choose_replacement([vitality_held], [vitality_buy], (), context=CONTEXT, capacity=9,
+                              owned_ids=OWNED, item_meta=lambda _: None, to_item=to_item) is None
+    carry_ctx = replace(CONTEXT, damage_share=0.5)
+    swap = choose_replacement(
+        [vitality_held], [vitality_buy], (), context=carry_ctx, capacity=9, owned_ids=OWNED,
+        item_meta=lambda item_id: {"is_active_item": False} if item_id in (1, 10) else None,
+        to_item=to_item,
+    )
+    assert swap is not None
+    assert captured[0].tags == ("PROTECT CARRY",)

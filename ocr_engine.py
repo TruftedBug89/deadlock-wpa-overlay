@@ -42,6 +42,13 @@ def get_ocr_engine() -> Optional[object]:
             pass
         try:
             _OCR_ENGINE = OcrEngine.try_create_from_user_profile_languages()
+            if _OCR_ENGINE is None:
+                langs = list(getattr(OcrEngine, "available_recognizer_languages", []) or [])
+                en_langs = [lang for lang in langs if str(getattr(lang, "language_tag", "")).lower().startswith("en")]
+                for lang in en_langs + langs:
+                    _OCR_ENGINE = OcrEngine.try_create_from_language(lang)
+                    if _OCR_ENGINE is not None:
+                        break
         except Exception:
             _OCR_ENGINE = None
         return _OCR_ENGINE

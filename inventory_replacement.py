@@ -31,7 +31,7 @@ def choose_replacement(measured, available, plan, *, context, capacity, owned_id
         if candidate.evidence.get("counter_applied_to_rank"):
             continue
         bounds = _stage_bounds(candidate)
-        meta = item_meta(candidate.item_id)
+        meta = item_meta(candidate.item_id) or {}
         if bounds is not None and type(meta.get("is_active_item")) is bool:
             held.append((candidate, bounds, meta["is_active_item"]))
     if not held:
@@ -48,7 +48,7 @@ def choose_replacement(measured, available, plan, *, context, capacity, owned_id
         baseline = buy.evidence["general_pool_baseline"]
         if baseline is None or lower <= baseline:
             continue
-        active = item_meta(buy.item_id).get("is_active_item")
+        active = (item_meta(buy.item_id) or {}).get("is_active_item")
         for sell, (sell_basis, _, upper), sell_active in held:
             gap = lower - upper
             if (basis != sell_basis or buy.category != sell.category
@@ -61,7 +61,10 @@ def choose_replacement(measured, available, plan, *, context, capacity, owned_id
         return None
     priority, sell, buy, (basis, lower, _), upper = best
     baseline = buy.evidence["general_pool_baseline"]
-    item = to_item(score_candidate(buy, baseline, bank=context.bank))
+    item = to_item(score_candidate(
+        buy, baseline, stance=context.stance, target_cost=context.target_cost,
+        souls=context.souls, bank=context.bank, damage_share=context.damage_share,
+    ))
     return ItemReplacement(
         sell_id=sell.item_id, sell_name=sell.name, buy=item, held_win_rate=sell.win_rate,
         buy_win_rate=buy.win_rate, supported_gap=priority[0], basis=basis, sell_matches=sell.matches,

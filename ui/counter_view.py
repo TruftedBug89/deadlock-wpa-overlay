@@ -55,11 +55,11 @@ class CounterView(tk.Frame):
         header.pack_propagate(False)
         tk.Label(
             header, text="MATCHUP", bg=BG, fg=TITLE_FG,
-            font=(theme.FONT, metrics.px(6, 5), "bold"), bd=0, padx=0, pady=0,
+            font=(theme.FONT, -metrics.px(8, 6), "bold"), bd=0, padx=0, pady=0,
         ).pack(side="left")
         self._subtitle = tk.Label(
             header, text=subtitle, bg=BG, fg=SUBTLE_FG,
-            font=(theme.FONT, metrics.px(6, 5)), bd=0, padx=0, pady=0,
+            font=(theme.FONT, -metrics.px(8, 6)), bd=0, padx=0, pady=0,
         )
         self._subtitle.pack(side="right")
 
@@ -89,12 +89,12 @@ class CounterView(tk.Frame):
             detail.pack(side="left", fill="both", expand=True, pady=metrics.px(3))
             name = tk.Label(
                 detail, bg=CHIP_BG, fg=NAME_FG,
-                font=(theme.FONT, metrics.px(6, 5), "bold"), bd=0, padx=0, pady=0,
+                font=(theme.FONT, -metrics.px(8, 6), "bold"), bd=0, padx=0, pady=0,
             )
             name.pack(side="top", anchor="w")
             samples = tk.Label(
                 detail, bg=CHIP_BG, fg=theme.ACCENT,
-                font=(theme.FONT, metrics.px(6, 5)), bd=0, padx=0, pady=0,
+                font=(theme.FONT, -metrics.px(8, 6)), bd=0, padx=0, pady=0,
             )
             samples.pack(side="top", anchor="w")
 

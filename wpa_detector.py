@@ -75,6 +75,16 @@ user32.IsIconic.argtypes = [wintypes.HWND]
 user32.IsIconic.restype = wintypes.BOOL
 user32.IsWindow.argtypes = [wintypes.HWND]
 user32.IsWindow.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+user32.EnumWindows.restype = wintypes.BOOL
 
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     TMPL_PATH = Path(sys._MEIPASS) / "assets" / "wpa_items_header.png"
@@ -82,7 +92,7 @@ else:
     TMPL_PATH = Path(__file__).resolve().parent / "assets" / "wpa_items_header.png"
 
 _TMPL_ARR: Optional[np.ndarray] = None
-_LAST_FOUND_POS: Optional[Tuple[int, int]] = (1044, 449)
+_LAST_FOUND_POS: Optional[Tuple[int, int]] = None
 _LAST_SCALE: float = 1.0
 _LAST_HWND: Optional[int] = None
 
@@ -258,13 +268,14 @@ def _find_statlocker_hwnd() -> Optional[int]:
         attach_to_default_desktop()
     except Exception:
         pass
-    global _LAST_HWND
+    global _LAST_HWND, _LAST_FOUND_POS
     if _LAST_HWND and user32.IsWindow(_LAST_HWND) and user32.IsWindowVisible(_LAST_HWND):
         if not user32.IsIconic(_LAST_HWND) and _get_window_rect(_LAST_HWND) is not None:
             title = _window_title(_LAST_HWND)
-            if _companion_priority(title, _window_process_path(_LAST_HWND)) <= 1:
+            if _companion_priority(title, _window_process_path(_LAST_HWND)) == 0:
                 return _LAST_HWND
         _LAST_HWND = None
+        _LAST_FOUND_POS = None
 
     best: Optional[int] = None
     best_priority = 2
@@ -290,6 +301,8 @@ def _find_statlocker_hwnd() -> Optional[int]:
 
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    if best != _LAST_HWND:
+        _LAST_FOUND_POS = None
     _LAST_HWND = best
     return best
 
@@ -326,6 +339,13 @@ def _capture_with(hwnd: int, width: int, height: int, mode: str) -> Optional[np.
         return None
     mem_dc = gdi32.CreateCompatibleDC(window_dc)
     bitmap = gdi32.CreateCompatibleBitmap(window_dc, width, height)
+    if not mem_dc or not bitmap:
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(hwnd, window_dc)
+        return None
     old = gdi32.SelectObject(mem_dc, bitmap)
     rgb: Optional[np.ndarray] = None
     try:
@@ -338,6 +358,7 @@ def _capture_with(hwnd: int, width: int, height: int, mode: str) -> Optional[np.
         else:
             if not gdi32.BitBlt(mem_dc, 0, 0, width, height, window_dc, 0, 0, 0x00CC0020):
                 return None
+        gdi32.SelectObject(mem_dc, old)
         rgb = _bitmap_to_rgb(mem_dc, bitmap, width, height)
     finally:
         gdi32.SelectObject(mem_dc, old)
@@ -358,10 +379,18 @@ def _capture_from_screen(rect: Tuple[int, int, int, int]) -> Optional[np.ndarray
         return None
     mem_dc = gdi32.CreateCompatibleDC(screen_dc)
     bitmap = gdi32.CreateCompatibleBitmap(screen_dc, width, height)
+    if not mem_dc or not bitmap:
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)
+        return None
     old = gdi32.SelectObject(mem_dc, bitmap)
     try:
         if not gdi32.BitBlt(mem_dc, 0, 0, width, height, screen_dc, left, top, 0x00CC0020):
             return None
+        gdi32.SelectObject(mem_dc, old)
         return _bitmap_to_rgb(mem_dc, bitmap, width, height)
     finally:
         gdi32.SelectObject(mem_dc, old)
@@ -409,11 +438,13 @@ def locate_wpa_header(frame: "CapturedFrame") -> Optional[TemplateHit]:
     if _LAST_FOUND_POS:
         lx, ly = _LAST_FOUND_POS
         pad = 28
+        stw = int(round(tw * _LAST_SCALE))
+        sth = int(round(th * _LAST_SCALE))
         x0 = max(0, lx - pad)
         y0 = max(0, ly - pad)
-        x1 = min(gray.shape[1], lx + tw + pad)
-        y1 = min(gray.shape[0], ly + th + pad)
-        if x1 - x0 > tw + 4 and y1 - y0 > th + 4:
+        x1 = min(gray.shape[1], lx + stw + pad)
+        y1 = min(gray.shape[0], ly + sth + pad)
+        if x1 - x0 > stw + 4 and y1 - y0 > sth + 4:
             local = find_template(
                 gray[y0:y1, x0:x1],
                 _TMPL_ARR,

@@ -27,6 +27,8 @@ def should_park(overlay) -> bool:
         return True
     if overlay._forced_visible:
         return False
+    if overlay._content_kind == "feedback":
+        return False
     if overlay._content_kind == "hidden":
         return True
     if getattr(overlay, "_settings", None) is not None:
@@ -40,26 +42,57 @@ def should_park(overlay) -> bool:
     return False
 
 
+def _schedule_unpark_win32(overlay, was_parked: bool) -> None:
+    if not was_parked:
+        return
+    if overlay._hwnd:
+        try:
+            ensure_topmost(overlay._hwnd)
+        except Exception:
+            pass
+    if not overlay._styles_applied:
+        # Delay past several compositor frames so the first onscreen paint
+        # lands before the layered styles redirect the surface.
+        schedule = getattr(overlay, "_schedule_win32_styles", None)
+        if callable(schedule):
+            schedule(_STYLE_DELAY_MS)
+        else:
+            overlay.root.after(_STYLE_DELAY_MS, overlay._apply_win32_styles)
+
+
+def present(overlay, metrics) -> None:
+    """Keep the window parked offscreen or place it onscreen at ``metrics``."""
+    overlay._metrics = metrics
+    if should_park(overlay):
+        withdraw(overlay)
+        return
+    was_parked = overlay._parked
+    overlay._position_window(metrics)
+    _schedule_unpark_win32(overlay, was_parked)
+
+
 def update(overlay) -> None:
     """Apply the visibility rules to the current content and config."""
     if should_park(overlay):
         withdraw(overlay)
         return
     if overlay._parked:
-        overlay._position_window(overlay._metrics)
-        if overlay._hwnd:
-            try:
-                ensure_topmost(overlay._hwnd)
-            except Exception:
-                pass
-        if not overlay._styles_applied:
-            # Delay past several compositor frames so the first onscreen paint
-            # lands before the layered styles redirect the surface.
-            overlay.root.after(_STYLE_DELAY_MS, overlay._apply_win32_styles)
+        present(overlay, overlay._metrics)
 
 
 def withdraw(overlay) -> None:
     """Park the window offscreen (much safer than withdrawing it)."""
+    for handler_name in ("_drag_handler", "_resize_handler"):
+        handler = getattr(overlay, handler_name, None)
+        if handler is not None and getattr(handler, "active", False):
+            handler.active = False
+            try:
+                overlay.root.grab_release()
+            except Exception:
+                pass
+    hover = getattr(overlay, "_hover_controls", None)
+    if hover is not None and getattr(hover, "active", False):
+        hover.set_active(False)
     if overlay._parked and overlay.root.winfo_x() <= _PARK_X:
         return
     try:

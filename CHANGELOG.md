@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0 - 2026-12-28 (preview)
+
+- Reuse valid official Deadlock shop icons permanently once downloaded, with a one-time background catalog sync for missing artwork.
+- Keep the last live match items, counters, build plan, and replacement visible with a vector offline badge on expiry or transient mid-game disconnects.
+- Clear retained offline items on game close, account errors, explicit Connect / retry, a new match ID, or a fresh live update.
+- Fill open queue gaps immediately on live updates and swap one SAVE target when an affordable pick is available.
+- Harden config validation, catalog parsing, live snapshot timeout budgets, single-instance mutex cleanup, and Steam directory discovery.
+- Prefer the local virtual environment in launcher scripts and expand test coverage for startup, icon caching, and offline retention.
+
 ## 2.4.0 - 2026-11-21 (preview)
 
 - Show Deadlock's shop artwork from the live catalog in item and build views.

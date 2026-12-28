@@ -28,8 +28,43 @@ def normalize_account_id(value) -> Optional[int]:
     return number if 0 < number < 2**32 else None
 
 
+def _process_game_directory() -> Optional[Path]:
+    """Locate the running game binary across any window title or Steam library."""
+    try:
+        import ctypes
+        from win32_overlay import (
+            PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+            _exe_of_process,
+            kernel32,
+        )
+
+        snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snapshot in (None, -1, ctypes.c_void_p(-1).value):
+            return None
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        try:
+            if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                while True:
+                    if entry.szExeFile.lower() in ("deadlock.exe", "project8.exe"):
+                        exe_path = _exe_of_process(entry.th32ProcessID)
+                        if exe_path:
+                            return Path(exe_path).parents[2] / "citadel"
+                    if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                        break
+        finally:
+            kernel32.CloseHandle(snapshot)
+    except (AttributeError, IndexError, OSError):
+        pass
+    return None
+
+
 def _running_game_directory() -> Optional[Path]:
     """Use the game process path to support Steam libraries on other drives."""
+    found = _process_game_directory()
+    if found is not None:
+        return found
     try:
         import ctypes
         from ctypes import wintypes
@@ -50,6 +85,25 @@ def _running_game_directory() -> Optional[Path]:
         return None
 
 
+def _registry_game_directory() -> Optional[Path]:
+    """Read Deadlock's Steam Uninstall InstallLocation from the Windows Registry."""
+    try:
+        import winreg
+        subkey = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 1422450"
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            for access in (winreg.KEY_READ, winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)):
+                try:
+                    with winreg.OpenKey(root, subkey, 0, access) as key:
+                        loc, _ = winreg.QueryValueEx(key, "InstallLocation")
+                        if loc:
+                            return Path(loc) / "game" / "citadel"
+                except OSError:
+                    continue
+    except Exception:
+        pass
+    return None
+
+
 def _candidate_dirs() -> list:
     dirs = []
     override = os.environ.get("DEADLOCK_DIR")
@@ -58,6 +112,9 @@ def _candidate_dirs() -> list:
     running = _running_game_directory()
     if running is not None:
         dirs.append(running)
+    registry_dir = _registry_game_directory()
+    if registry_dir is not None:
+        dirs.append(registry_dir)
     program_files = os.environ.get("PROGRAMFILES(X86)") or r"C:\Program Files (x86)"
     dirs.append(Path(program_files) / "Steam" / "steamapps" / "common" / "Deadlock" / "game" / "citadel")
     return dirs
@@ -74,8 +131,11 @@ def find_account_id() -> Optional[int]:
             try:
                 for path in directory.glob("account_*.stats"):
                     digits = path.stem.split("_", 1)[-1]
-                    if digits.isdigit() and len(digits) >= 5:
-                        found.add(int(digits))
+                    if len(digits) < 5:
+                        continue
+                    account_id = normalize_account_id(digits)
+                    if account_id is not None:
+                        found.add(account_id)
             except OSError:
                 continue
         account = next(iter(found)) if len(found) == 1 else None

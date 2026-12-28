@@ -63,12 +63,38 @@ def test_worker_cache_uses_exact_url_and_ui_preserves_art_ratio(disk_cache, monk
     assert calls == [ITEM_ART]
 
 
-def test_expired_or_corrupt_art_is_text_only_until_refreshed(disk_cache):
+def test_old_valid_art_is_reused_and_corrupt_art_is_refreshed(disk_cache, monkeypatch):
+    monkeypatch.setattr(ImageTk, "PhotoImage", lambda image: image)
     cache_file = icon_loader._cache_path(ITEM_ART)
-    Image.new("RGBA", (12, 12)).save(cache_file)
+    Image.new("RGBA", (12, 12), "#88d5ba").save(cache_file)
     os.utime(cache_file, (1, 1))
-    assert icon_loader.get_item_photo(ITEM_ART, 32) is None
-    assert icon_loader.can_prewarm(ITEM_ART)
+    assert icon_loader.is_cached(ITEM_ART)
+    assert icon_loader.get_item_photo(ITEM_ART, 32) is not None
+    assert not icon_loader.can_prewarm(ITEM_ART)
     cache_file.write_bytes(b"invalid PNG")
     assert icon_loader.get_item_photo(ITEM_ART, 32) is None
     assert icon_loader.can_prewarm(ITEM_ART)
+
+
+def test_sync_catalog_icons_downloads_missing_once_and_respects_stop(disk_cache, monkeypatch):
+    import threading
+
+    other = ART_ROOT + "spirit/other_item.png"
+    calls = []
+
+    def fake_prewarm(url):
+        calls.append(url)
+        return True
+
+    monkeypatch.setattr(icon_loader, "can_prewarm", lambda url: url in (ITEM_ART, other))
+    monkeypatch.setattr(icon_loader, "prewarm_icon", fake_prewarm)
+    ticks = []
+    assert icon_loader.sync_catalog_icons([ITEM_ART, ITEM_ART, other], on_progress=lambda: ticks.append(1)) == 2
+    assert calls == [ITEM_ART, other]
+    assert len(ticks) == 2
+
+    calls.clear()
+    stopped = threading.Event()
+    stopped.set()
+    assert icon_loader.sync_catalog_icons([ITEM_ART], stop_event=stopped) == 0
+    assert calls == []

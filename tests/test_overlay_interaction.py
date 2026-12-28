@@ -173,3 +173,57 @@ def test_drag_hides_counter_chips_that_lose_evidence(overlay):
     overlay._drag_handler.active = False
     overlay._render_content()
     assert overlay._counter_view is None
+
+
+def test_hiding_while_dragging_releases_grab_and_clears_active_drag(overlay):
+    overlay.toggle_lock()
+    overlay._drag_handler.on_start(SimpleNamespace(widget=overlay.container, x_root=50, y_root=50))
+    assert overlay._drag_handler.active
+    overlay.hide_overlay()
+    assert not overlay._drag_handler.active
+    assert overlay._parked
+    assert overlay.root.grab_current() is None
+    overlay.show_overlay()
+    assert not overlay._parked
+
+
+def test_settings_clickthrough_updates_border_and_hotkeys_sync_settings(overlay):
+    overlay.open_settings()
+    panel = overlay._settings
+    panel.select_tab("Behavior")
+    assert panel.variables["clickthrough"].get() is True
+    panel.apply("clickthrough", False)
+    assert int(overlay.container.cget("highlightthickness")) == 1
+    overlay.toggle_lock()
+    assert int(overlay.container.cget("highlightthickness")) == 0
+    assert panel.variables["clickthrough"].get() is True
+    panel.close()
+
+
+def test_settings_places_beside_left_docked_and_centers_when_parked(overlay):
+    layouts = [((0, 0, 1920, 1080), (0, 0, 1920, 1040))]
+    with patch("ui.overlay_settings.get_monitor_layouts", return_value=layouts), \
+            patch("ui.positioning.get_monitor_layouts", return_value=layouts):
+        overlay.set_position("top_left")
+        overlay.root.update_idletasks()
+        overlay.open_settings()
+        panel = overlay._settings
+        panel.window.update_idletasks()
+        assert panel.window.winfo_x() >= overlay.root.winfo_width()
+        overlay.hide_overlay()
+        overlay.open_settings()
+        parked_panel = overlay._settings
+        parked_panel.window.update_idletasks()
+        assert parked_panel.window.winfo_x() > 100
+        parked_panel.close()
+
+
+def test_open_settings_recovers_after_external_window_destroy(overlay):
+    overlay.open_settings()
+    first = overlay._settings
+    first.window.destroy()
+    overlay.open_settings()
+    assert overlay._settings is not None
+    assert overlay._settings is not first
+    assert overlay._settings.window.winfo_exists()
+    overlay._settings.close()

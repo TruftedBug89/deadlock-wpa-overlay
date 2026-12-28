@@ -131,6 +131,7 @@ class SettingsPanel:
             entry = tk.Entry(column, width=20, bg=theme.SURFACE, fg=theme.TEXT,
                              insertbackground=theme.ACCENT, relief="flat", font=(theme.FONT, 9))
             entry.insert(0, str(getattr(self.overlay.config, field) or ""))
+            entry.bind("<Return>", lambda _e: self.connect())
             entry.pack(ipady=5)
             self.connection_fields[field] = entry
         self.connection_status = self._text(self.body, "", muted=True, size=8)
@@ -208,14 +209,22 @@ class SettingsPanel:
             overlay.config.hud_alpha = value
             overlay.root.attributes("-alpha", value)
         elif field == "clickthrough":
-            overlay._is_locked = value
-            overlay._hover_controls.sync_clickthrough()
+            overlay._set_locked(value, persist=False)
         elif field == "hover_controls" and not value:
-            overlay._hover_controls.set_active(False)
+            if overlay._hover_controls:
+                overlay._hover_controls.set_active(False)
         save_config(overlay.config)
         overlay._content_kind = None
         overlay._render_content()
         overlay._wake_event.set()
+
+    def sync_from_config(self):
+        for field, variable in self.variables.items():
+            value = getattr(self.overlay.config, field, None)
+            if isinstance(variable, tk.BooleanVar):
+                variable.set(bool(value))
+            else:
+                variable.set(str(value))
 
     def dock(self, corner: str = "top_right"):
         self.overlay.set_position(corner)
@@ -225,7 +234,15 @@ class SettingsPanel:
         root = self.overlay.root
         x, y = root.winfo_x(), root.winfo_y()
         layouts = get_monitor_layouts()
-        index = monitor_for_rect((x, y, x + 1, y + 1), layouts)
+        parked = bool(getattr(self.overlay, "_parked", False)) or x <= -10000
+        if parked:
+            anchor = getattr(self.overlay, "_anchor_origin", None)
+            index = next(
+                (i for i, (full, _w) in enumerate(layouts) if (full[0], full[1]) == anchor),
+                0,
+            )
+        else:
+            index = monitor_for_rect((x, y, x + 1, y + 1), layouts)
         _, (left, top, right, bottom) = layouts[index]
         body_width, body_height = self.content.winfo_reqwidth(), self.content.winfo_reqheight()
         viewport = min(body_height, max(220, bottom - top - 90))
@@ -237,9 +254,18 @@ class SettingsPanel:
             self.scrollbar.pack_forget()
         self.window.update_idletasks()
         width, height = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
-        x = max(left, min(x - width - 10, right - width))
-        y = max(top + 30, min(y, bottom - height - 40))
-        self.window.geometry(f"+{x}+{y}")
+        if parked:
+            place_x = max(left, left + (right - left - width) // 2)
+            place_y = max(top + 30, top + (bottom - top - height) // 2)
+        else:
+            if x - width - 10 >= left:
+                place_x = x - width - 10
+            elif x + max(1, root.winfo_width()) + 10 + width <= right:
+                place_x = x + max(1, root.winfo_width()) + 10
+            else:
+                place_x = max(left, min(x - width - 10, right - width))
+            place_y = max(top + 30, min(y, bottom - height - 40))
+        self.window.geometry(f"+{place_x}+{place_y}")
 
     def _scroll(self, event):
         if self.scrollbar.winfo_ismapped():
@@ -247,5 +273,10 @@ class SettingsPanel:
 
     def close(self):
         self.overlay._settings = None
-        self.window.destroy()
-        self.overlay._update_visibility()
+        try:
+            if self.window.winfo_exists():
+                self.window.destroy()
+        except tk.TclError:
+            pass
+        if not self.overlay._stop_event.is_set():
+            self.overlay._update_visibility()

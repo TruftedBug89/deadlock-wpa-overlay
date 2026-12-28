@@ -11,9 +11,10 @@ BASE_ICON = 32
 BASE_BORDER = 1
 BASE_GAP = 6
 BASE_PAD = 6
-BASE_TIMER_HEIGHT = 10
+BASE_TIMER_HEIGHT = 12
 BASE_CARD_W = 124
 BASE_CARD_H = 116
+BASE_OFFLINE_HEIGHT = 18
 MAX_SLOTS = 5
 
 
@@ -33,6 +34,7 @@ class HudMetrics:
     height: int
     card_w: int = 104
     card_h: int = 92
+    offline_h: int = 0
 
     @property
     def slot(self) -> int:
@@ -61,6 +63,7 @@ def compute_metrics(
     slots: int = MAX_SLOTS,
     scale: float = 1.0,
     show_timer: bool = True,
+    offline: bool = False,
 ) -> HudMetrics:
     """Return exact window dimensions for the requested layout."""
     layout = "vertical" if str(layout).lower() == "vertical" else "horizontal"
@@ -72,15 +75,16 @@ def compute_metrics(
     gap = _px(BASE_GAP, scale, 2)
     pad = _px(BASE_PAD, scale, 2)
     timer_h = _px(BASE_TIMER_HEIGHT, scale, 6) if show_timer else 0
+    offline_h = _px(BASE_OFFLINE_HEIGHT, scale, 12) if offline else 0
     card_w = _px(BASE_CARD_W, scale, 64)
     card_h = _px(BASE_CARD_H, scale, 64)
 
     if layout == "horizontal":
         width = pad * 2 + card_w * slots + gap * (slots - 1)
-        height = pad * 2 + card_h + timer_h
+        height = pad * 2 + card_h + timer_h + offline_h
     else:
         width = pad * 2 + card_w
-        height = pad * 2 + card_h * slots + gap * (slots - 1) + timer_h
+        height = pad * 2 + card_h * slots + gap * (slots - 1) + timer_h + offline_h
 
     return HudMetrics(
         layout=layout,
@@ -95,6 +99,7 @@ def compute_metrics(
         height=height,
         card_w=card_w,
         card_h=card_h,
+        offline_h=offline_h,
     )
 
 

@@ -264,9 +264,12 @@ class TrayManager:
         icon = self._icon
         if icon is None:
             return
+        tip = str(text or "")
+        if len(tip) > 120:
+            tip = tip[:117] + "..."
         try:
-            if icon.title != text:
-                icon.title = text
+            if icon.title != tip:
+                icon.title = tip
         except Exception:
             pass
 

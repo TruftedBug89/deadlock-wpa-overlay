@@ -6,7 +6,7 @@ reads and mutates the window's own fields; it adds no state.
 
 from typing import Tuple
 
-from ui import counter_panel
+from ui import counter_panel, visibility
 from ui.counter_view import CounterView
 from ui.hud_geometry import stack_metrics
 from ui.hud_presentation import format_timer_text, get_desired_content
@@ -51,7 +51,10 @@ class RenderMixin:
             # count needs a rebuild, otherwise the old count stays on screen.
             desired = len(counter_panel.visible_counters(self._current_state, self.config))
             current = len(self._counter_view.counters) if self._counter_view is not None else 0
-            same_shell = current == desired
+            offline_matches = bool(self._current_state.is_offline) == bool(
+                getattr(self._view, "is_offline", False)
+            )
+            same_shell = current == desired and offline_matches
         if same_shell and kind == "items":
             self._view.set_items(self._current_state.recommended_items[: self.config.max_items])
             self._view.update_timer(self._timer_text())
@@ -60,12 +63,12 @@ class RenderMixin:
                     counter_panel.visible_counters(self._current_state, self.config),
                     counter_panel.subtitle(self._current_state),
                 )
-            self._apply_geometry(slots)
+            self._present_metrics(self._metrics_for(slots))
             return
         if same_shell and kind in ("feedback", "status"):
             title, color = self._status_info()
             self._view.set_status(title, "", color)
-            self._apply_metrics(self._badge_metrics(title))
+            self._present_metrics(self._badge_metrics(title))
             return
 
         self._content_kind, self._content_slots = kind, slots
@@ -86,10 +89,14 @@ class RenderMixin:
                 self._current_state, self.config, self._scale, base
             )
             metrics = stack_metrics(base, panel) if panel is not None else base
+            is_offline = bool(self._current_state.is_offline)
             if bool(getattr(self.config, "icons_only", False)):
-                view = IconStripView(self.container, items, base)
+                view = IconStripView(self.container, items, base, is_offline=is_offline)
             else:
-                view = MinimalItemView(self.container, items, base, timer_text=self._timer_text())
+                view = MinimalItemView(
+                    self.container, items, base, timer_text=self._timer_text(),
+                    is_offline=is_offline,
+                )
             self._counter_view = None
             if panel is not None:
                 self._counter_view = CounterView(
@@ -104,8 +111,10 @@ class RenderMixin:
                                    scale=self._scale)
         self._view = view
         view.pack(**pack_options)
-        self._position_window(metrics)
-        self._update_visibility()
+        self._present_metrics(metrics)
+
+    def _present_metrics(self, metrics) -> None:
+        visibility.present(self, metrics)
 
     def _render_full_build(self):
         from ui.full_build_view import FullBuildView, full_build_metrics
@@ -114,7 +123,7 @@ class RenderMixin:
         metrics = full_build_metrics(self._scale, work)
         if self._content_kind == "full_build" and isinstance(self._view, FullBuildView):
             self._view.set_state(self._current_state)
-            self._position_window(metrics)
+            self._present_metrics(metrics)
             return
         for child in self.container.winfo_children():
             child.destroy()
@@ -123,8 +132,7 @@ class RenderMixin:
         self._view = FullBuildView(self.container, self._current_state, metrics,
                                    self.config.max_items, self.config.show_counters)
         self._view.pack(fill="both", expand=True)
-        self._position_window(metrics)
-        self._update_visibility()
+        self._present_metrics(metrics)
 
     def _refresh_drag_content(self) -> None:
         """Refresh safety-sensitive content while leaving drag geometry alone."""
@@ -138,6 +146,10 @@ class RenderMixin:
         items = self._current_state.recommended_items[: self.config.max_items]
         if len(items) != len(self._view.items):
             self._content_kind = None  # rebuild the shell after release
+        is_offline = bool(self._current_state.is_offline)
+        if hasattr(self._view, "set_offline") and is_offline != bool(getattr(self._view, "is_offline", False)):
+            self._view.set_offline(is_offline)
+            self._content_kind = None
         self._view.set_items(items)
         if self._counter_view is not None:
             counters = counter_panel.visible_counters(self._current_state, self.config)
@@ -157,7 +169,7 @@ class RenderMixin:
         self._render_content()
 
         def _clear():
-            if token != self._feedback_token:
+            if self._stop_event.is_set() or token != self._feedback_token:
                 return
             self._feedback = None
             self._render_content()

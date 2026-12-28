@@ -115,3 +115,67 @@ def test_api_retry_after_prevents_immediate_repeat(monkeypatch):
         advisor_api.http_json("https://example.invalid/test")
     assert calls == [1]
     advisor_api._RETRY_UNTIL.clear()
+
+
+def test_empty_asset_catalog_is_not_cached_and_recovers_on_next_poll(tmp_path):
+    valid_assets = {
+        "items": [{"id": 1, "name": "Magic Carpet", "type": "upgrade",
+                   "item_slot_type": "spirit", "cost": 3200, "shopable": True}],
+        "heroes": [{"id": 1, "name": "Infernus"}, {"id": 2, "name": "Seven"}],
+    }
+    responses = iter([{"items": [], "heroes": []}, valid_assets])
+    advisor = source(tmp_path, lambda *args: [row(1, 550)], enemies=())
+    advisor._assets_fetcher = lambda: next(responses)
+
+    failed = advisor.get_game_state()
+    assert failed.scan_status == "error"
+    assert not (tmp_path / advisor_api.ASSETS_CACHE_FILE).exists()
+
+    recovered = advisor.get_game_state()
+    assert recovered.scan_status == "ok"
+    assert recovered.recommended_items
+
+
+def test_snapshot_budget_timeout_does_not_blacklist_analytics(tmp_path, monkeypatch):
+    import time
+    from live_match import LivePlayer, LiveSnapshot
+
+    snap = LiveSnapshot(7, [
+        LivePlayer(42, 2, 1, 20000, gold=3500, owned_item_ids=[]),
+        LivePlayer(43, 3, 2, 20000),
+    ], fetched_at=0)
+    calls = []
+
+    def stats(hero_id, enemy_ids=(), bucket=False, **_kw):
+        calls.append((hero_id, tuple(enemy_ids), bucket))
+        return [row(1, 550)]
+
+    advisor = source(tmp_path, stats, snapshot=snap, enemies=(2,))
+    advisor._ensure_assets()
+    advisor._analytics_since = advisor_api.analytics_start(time.time())
+    advisor._live_analytics_until = time.time() + 1.5  # <= 2.0 + 1.0 local budget guard
+    import pytest
+    with pytest.raises(TimeoutError):
+        advisor._analytics_timeout(18.0)
+
+    # Simulate _stats hitting the local budget guard when fetch_item_stats is active.
+    monkeypatch.setattr(advisor, "_fetch_rank_rows", lambda *a: (_ for _ in ()).throw(
+        advisor._analytics_timeout(18.0)
+    ))
+    with pytest.raises(TimeoutError):
+        advisor._stats(1, [], bucket=True)
+    assert advisor._stats_errors == {}
+
+    monkeypatch.undo()
+    advisor._live_analytics_until = time.time() + 40.0
+    assert advisor._stats(1, [], bucket=True)
+    assert calls == [(1, (), True)]
+
+
+def test_fetch_matchups_skips_non_dict_rows(monkeypatch):
+    monkeypatch.setattr(
+        advisor_api, "http_json",
+        lambda *a, **k: [None, "bad", {"hero_id": 1, "enemy_hero_id": 2, "matches_played": 300, "wins": 150}],
+    )
+    rows = advisor_api.fetch_matchups(1)
+    assert rows == [{"enemy_hero_id": 2, "matches": 300, "win_rate": 0.5}]

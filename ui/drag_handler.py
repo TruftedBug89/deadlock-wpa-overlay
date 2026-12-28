@@ -27,7 +27,11 @@ class WindowDragHandler:
         if getattr(getattr(event, "widget", None), "winfo_class", lambda: "")() in ("Button", "Checkbutton", "Radiobutton", "Scale", "Scrollbar", "TScrollbar", "Entry"):
             return
         self.active = True
-        self.overlay.root.grab_set()
+        try:
+            self.overlay.root.grab_set()
+        except Exception:
+            self.active = False
+            return
         self.start_x = event.x_root
         self.start_y = event.y_root
         self.win_x = int(self.overlay.root.winfo_x())
@@ -44,16 +48,20 @@ class WindowDragHandler:
         if not self.active:
             return
         self.active = False
-        self.overlay.root.grab_release()
+        try:
+            self.overlay.root.grab_release()
+        except Exception:
+            pass
         cur_x, cur_y = int(self.overlay.root.winfo_x()), int(self.overlay.root.winfo_y())
+        width = max(1, self.overlay._metrics.width)
+        height = max(1, self.overlay._metrics.height)
         layouts = get_monitor_layouts()
         _full, (wl, wt, wr, wb) = layouts[
-            monitor_for_rect((cur_x, cur_y, cur_x + 1, cur_y + 1), layouts)
+            monitor_for_rect((cur_x, cur_y, cur_x + width, cur_y + height), layouts)
         ]
         _ml, _mt, mon_r, _mb = _full
         self.overlay._anchor_origin = (_full[0], _full[1])
         right = min(mon_r, wr)
-        width = self.overlay._metrics.width
         edge_x = right - width
         left_x = wl
         if abs(cur_x - edge_x) <= 25 or cur_x >= edge_x:

@@ -43,10 +43,11 @@ def apply_inventory(candidates, owned_ids, graph):
         if candidate.item_id in excluded:
             continue
         components = tuple(graph.get(candidate.item_id, ()))
-        replaces = tuple(i for i in components if i in owned)
+        item_ancestors = sorted(ancestors(candidate.item_id, graph))
+        replaces = tuple(i for i in item_ancestors if i in owned)
         evidence = {**candidate.evidence, "owned_components": list(replaces),
                     "catalog_components": list(components),
-                    "catalog_ancestors": sorted(ancestors(candidate.item_id, graph)),
+                    "catalog_ancestors": item_ancestors,
                     "price_basis": "catalog cost, no estimated discount"}
         result.append(replace(candidate, replaces_ids=replaces, evidence=evidence))
     return result

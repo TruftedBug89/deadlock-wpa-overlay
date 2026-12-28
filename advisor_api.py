@@ -153,6 +153,8 @@ def fetch_matchups(hero_id: int, min_matches: int = 200, *, since: Optional[int]
     rows = http_json(url, timeout=timeout)
     out: List[dict] = []
     for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
         try:
             if int(row.get("hero_id")) != int(hero_id):
                 continue
@@ -198,6 +200,8 @@ def find_active_match(account_id: Optional[int]) -> Optional[int]:
     rows = http_json(f"{API}/v1/matches/active?account_ids={int(account_id)}", timeout=8)
     matches = set()
     for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
         try:
             value = int(row.get("match_id")) if isinstance(row, dict) else 0
         except (TypeError, ValueError):

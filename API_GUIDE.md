@@ -13,7 +13,7 @@ reads only the match ID; all recommendation inputs remain API data. The legacy
 ## 1. Identify the live match
 
 Use `--match-id` and `--account` when available. For automatic discovery, the
-advisor checks the in-game corner when enabled and also calls
+desktop overlay prioritizes the in-game corner by default and also calls
 `GET /v1/matches/active?account_ids=ACCOUNT_ID`. The watch-list path requires
 exactly one result and covers the watch tab's top 200 matches. Discovery is
 cached for 30 seconds. A previously confirmed broadcast can bridge a short
@@ -85,8 +85,10 @@ bounded polling, not a guarantee of instant game events or zero upstream delay.
 The API documents 20 live queries/minute per IP and limited spectating of new
 match IDs. Already spectated matches are cached upstream for an hour.
 `GET /v1/matches/live/urls` lists cached broadcast URLs from the same relay
-used by the live query. Match discovery can fall back to another source for
-the ID. A failure to start the actual broadcast still pauses live advice.
+used by the live query. After a 502, if the request has time left, the overlay
+looks for the exact match in that list and retries with its Valve broadcast URL.
+It remembers that route in memory for five minutes. The same roster, player and
+freshness checks still apply. An unavailable broadcast still pauses live advice.
 
 ## 4. Request comparable item statistics
 
@@ -273,8 +275,9 @@ items may remain outside the current top few ranks if they still pass all gates.
 A 150-second review (configurable to 120 or 180) admits at most one better outsider
 at the right. It replaces the weakest queued entry while preserving the others'
 relative order. With no better option, nothing rotates. Invalid entries disappear
-immediately, and one missing position may refill per poll. Affordable entries
-always precede SAVE targets. Match, player, hero or stage changes reset the queue.
+immediately, and all open positions can refill in the same poll. If only SAVE
+targets remain, one can be replaced immediately by a legal affordable item.
+Affordable entries come first. Match, player, hero or stage changes reset the queue.
 Counter chips use the same mechanism over validated enemy evidence.
 
 The explanation includes queue and counter_queue: action, previous_ids,

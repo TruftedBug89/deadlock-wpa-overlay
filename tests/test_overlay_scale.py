@@ -79,3 +79,40 @@ def test_drag_release_near_left_edge_docks_top_left(overlay):
     assert overlay.config.corner == "top_left"
     assert not overlay.config.positioned
     assert overlay.config.x == 0
+
+
+def test_left_edge_resize_preserves_right_edge_docking(overlay):
+    layouts = [((0, 0, 1920, 1080), (0, 0, 1920, 1040))]
+    with patch("ui.positioning.get_monitor_layouts", return_value=layouts):
+        overlay.set_position("top_right")
+        overlay.root.update_idletasks()
+        handler = overlay._resize_handler
+        start_x = overlay.root.winfo_x()
+        handler.start(SimpleNamespace(x_root=start_x), "left")
+        with patch("ui.resize_handler.save_config") as on_release:
+            handler.motion(SimpleNamespace(x_root=start_x - 80))
+            assert overlay.config.hud_scale > 1.0
+            assert overlay.config.positioned is False
+            assert overlay.config.x == 0
+            assert overlay.root.winfo_x() + overlay._metrics.width == 1920
+            handler.stop()
+            on_release.assert_called_once()
+
+
+def test_views_use_negative_pixel_fonts_and_badge_scales_to_three(overlay):
+    from models import CounterItem
+    from ui.idle_view import StatusBadgeView
+
+    overlay._apply_new_state(
+        GameState(
+            recommended_items=[WpaItem("Mercurial Magnum", category="weapon", cost=3200)],
+            counter_items=[CounterItem("Healbane", samples=900, gain=0.03)],
+            scan_status="ok",
+        )
+    )
+    assert int(overlay.root.tk.splitlist(overlay._view._name_labels[0].cget("font"))[1]) < 0
+    assert int(overlay.root.tk.splitlist(overlay._counter_view._name_labels[0].cget("font"))[1]) < 0
+    badge = StatusBadgeView(overlay.root, title="READY", scale=3.0)
+    assert badge._scale == 3.0
+    assert int(overlay.root.tk.splitlist(badge._title_lbl.cget("font"))[1]) < 0
+    badge.destroy()

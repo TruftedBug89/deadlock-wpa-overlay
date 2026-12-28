@@ -32,6 +32,7 @@ class AdvisorLiveMixin:
         self._detected_until = 0.0
         self._unavailable_match = None
         self._candidate_failures = {}
+        self._candidate_errors = {}
         self._reset_owned()
 
     def _live_state(self) -> Optional[dict]:
@@ -60,10 +61,17 @@ class AdvisorLiveMixin:
         self._candidate_failures = {match: until for match, until in self._candidate_failures.items()
                                     if until > time.monotonic()}
         attempts = 0
+        errors = getattr(self, "_candidate_errors", None)
+        if errors is None:
+            errors = self._candidate_errors = {}
         for match_id, origin in candidates:
             if time.monotonic() < self._candidate_failures.get(match_id, 0):
-                self._live_status = "broadcast_unavailable" if match_id == self._unavailable_match else "connecting"
-                self._live_reason = "Broadcast unavailable; retrying shortly. Settings can retry now."
+                default_status = "broadcast_unavailable" if match_id == self._unavailable_match else "connecting"
+                status, reason = errors.get(
+                    match_id, (default_status, "Broadcast unavailable; retrying shortly. Settings can retry now.")
+                )
+                self._live_status = "broadcast_unavailable" if match_id == self._unavailable_match else status
+                self._live_reason = reason
                 continue
             if attempts >= 2:
                 break
@@ -74,10 +82,12 @@ class AdvisorLiveMixin:
                 self._confirmed_match = match_id
                 self._confirmed_until = time.monotonic() + 120
                 self._candidate_failures.pop(match_id, None)
+                errors.pop(match_id, None)
                 return live
             # A bad automatic candidate must not suppress a different corner ID.
             delay = 60 if self._live_status == "broadcast_unavailable" else 30
             self._candidate_failures[match_id] = time.monotonic() + delay
+            errors[match_id] = (self._live_status, self._live_reason)
         self._reset_owned()
         return None
 

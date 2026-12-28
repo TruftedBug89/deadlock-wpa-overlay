@@ -35,6 +35,7 @@ class StatlockerDataSource(CounterMixin, WpaItemMixin):
     """Combine companion log, SQLite catalog and live screen into a GameState."""
 
     def __init__(self, db_path: Optional[Path] = None, log_dir: Optional[Path] = None):
+        self._explicit_log_dir = log_dir is not None
         if db_path is None or log_dir is None:
             discovered_db, discovered_log = find_statlocker_paths()
             self.db_path = db_path or discovered_db
@@ -67,7 +68,8 @@ class StatlockerDataSource(CounterMixin, WpaItemMixin):
             discovered_db, discovered_log = find_statlocker_paths()
             if discovered_db.exists():
                 self.db_path = discovered_db
-                self.log_dir = discovered_log
+                if not self._explicit_log_dir or not self.log_dir or not self.log_dir.exists():
+                    self.log_dir = discovered_log
             else:
                 return None
         try:
@@ -257,7 +259,11 @@ class StatlockerDataSource(CounterMixin, WpaItemMixin):
             # lineup, per-player souls and the fed enemy of the current match.
             live_threat_id: Optional[int] = None
             live_souls = 0
-            match_id = self.manual_match_id or (int(snapshot.match_id) if snapshot.match_id else None)
+            try:
+                log_match_id = int(snapshot.match_id) if snapshot.match_id else None
+            except (TypeError, ValueError):
+                log_match_id = None
+            match_id = self.manual_match_id or log_match_id
             if match_id is None:
                 try:
                     from match_code_reader import get_match_id as read_match_code
@@ -265,15 +271,29 @@ class StatlockerDataSource(CounterMixin, WpaItemMixin):
                     match_id = read_match_code()
                 except Exception:
                     match_id = None
-            if match_id and hero_id is not None:
+            account_id = self.manual_account_id
+            if account_id is None and match_id and hero_id is None:
+                try:
+                    from local_account import find_account_id
+
+                    account_id = find_account_id()
+                except Exception:
+                    account_id = None
+            if match_id and (hero_id is not None or account_id is not None):
                 try:
                     from live_match import get_live_snapshot, strongest_enemy as live_fed
 
                     live = get_live_snapshot(match_id)
                     me = None
                     if live is not None:
-                        me = live.player_for_hero(hero_id) or live.player_for_account(self.manual_account_id)
+                        me = live.player_for_hero(hero_id) or live.player_for_account(account_id)
                     if live is not None and me is not None:
+                        if hero_id is None:
+                            hero_id = me.hero_id
+                            state.hero_id = hero_id
+                            state.hero_name = self._heroes_map.get(hero_id, "Hero")
+                        if state.match_id is None:
+                            state.match_id = str(match_id)
                         live_players = live.enemies(me.account_id, me.hero_id)
                         if live_players:
                             enemy_ids = [player.hero_id for player in live_players]

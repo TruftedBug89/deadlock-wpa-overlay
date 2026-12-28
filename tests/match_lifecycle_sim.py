@@ -256,10 +256,12 @@ def run(verbose=False):
                     assert ended.next_buy is None and ended.counter_items == []
                     assert ended.enemy_heroes == [] and ended.strongest_enemy == ""
                     assert ended.strongest_enemy_winrate is None and ended.owned_items == set()
-                    assert window._current_state is ended
-                    assert window._content_kind == "status"
+                    assert window._current_state.is_offline is True
+                    assert window._current_state.scan_status == "connecting"
+                    assert window._current_state.recommended_items == late.recommended_items
+                    assert window._content_kind == "items"
                     assert window._parked is False
-                    assert window._view is not None and window._counter_view is None
+                    assert window._view is not None and window._view.is_offline is True
                     assert window.container.winfo_children()
                     assert window.root.winfo_x() > -10000
 
@@ -270,6 +272,7 @@ def run(verbose=False):
                     )
                     restarted = poll()
                     assert restarted.scan_status == "ok" and restarted.is_in_match is True
+                    assert window._current_state.is_offline is False
                     assert restarted.match_id == str(MATCH_B)
                     assert restarted.hero_id == HERO_B and restarted.hero_name == "Test Enemy"
                     assert restarted.stage == "early" and restarted.net_worth == 1200
@@ -289,7 +292,8 @@ def run(verbose=False):
                         "ended": _brief(ended),
                         "restarted": _brief(restarted),
                         "hud": {
-                            "ended_kind": "status",
+                            "ended_kind": "items",
+                            "ended_offline": True,
                             "ended_parked": False,
                             "ended_children": 1,
                             "restarted_kind": window._content_kind,

@@ -9,7 +9,7 @@ from item_stats import (
 from models import CounterItem
 from recommendation_engine import (
     COUNTER_MIN_GAIN, baseline_win_rate, build_candidate, edge_reliability, rank,
-    score_candidate, supported_counter_gain,
+    score_candidate, select_legal, supported_counter_gain,
 )
 
 
@@ -134,6 +134,8 @@ def prepare_candidates(source, hero_id, enemies, souls):
         if valid_rate is None:
             continue
         label = source.hero_name(enemies[0]) if len(enemies) == 1 else "LINEUP"
+        if label == "Unknown":
+            label = "LINEUP"
         candidate = build_candidate(meta, {**row, "_pool_matches": pool_matches[ranking_basis]}, counter_enemy=label)
         if candidate is not None:
             gain = evidence["gain"] if evidence["accepted"] else 0.0
@@ -168,25 +170,17 @@ def counter_picks(candidates, context, souls, owned_ids, categories, exclude_ids
         if ranked and (ranked[0].affordable_now is True or preview):
             eligible.append(candidate)
     eligible.sort(key=lambda c: (supported_counter_gain(c), c.evidence["enemy"]["matches"]), reverse=True)
-    counts = {}
-    for item_id in set(owned_ids) | set(exclude_ids):
-        category = categories.get(item_id)
-        if category:
-            counts[category] = counts.get(category, 0) + 1
-    selected = []
-    for candidate in eligible:
-        if counts.get(candidate.category, 0) >= 4:
-            continue
-        selected.append(candidate)
-        counts[candidate.category] = counts.get(candidate.category, 0) + 1
-        if len(selected) == 3:
-            break
+    effective_owned = (set(owned_ids) - set(reserved_components)) | set(exclude_ids)
+    pool = [replace(score_candidate(c, 0.5, bank=context.bank), score=supported_counter_gain(c))
+            for c in eligible]
     if queue is not None:
-        pool = [replace(score_candidate(c, 0.5, bank=context.bank), score=supported_counter_gain(c))
-                for c in eligible]
         selected = [entry.candidate for entry in queue.update(
             pool, owner=owner, limit=3, interval=interval,
-            owned_ids=set(owned_ids) | set(exclude_ids), categories=categories,
+            owned_ids=effective_owned, categories=categories,
+        )]
+    else:
+        selected = [entry.candidate for entry in select_legal(
+            pool, 3, effective_owned, categories,
         )]
     return [CounterItem(
         name=c.name, item_id=c.item_id, category=c.category, score=supported_counter_gain(c),

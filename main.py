@@ -89,10 +89,13 @@ def _acquire_single_instance():
     """Return a mutex handle, or None when another instance is already running."""
     try:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
         kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
         handle = kernel32.CreateMutexW(None, False, "Local\\DeadlockWpaOverlay")
         if handle and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
             return None
         return handle
     except Exception:
@@ -201,7 +204,7 @@ def main(argv=None) -> int:
 
     from config import load_config, save_config
     from ui.main_window import OverlayWindow
-    from win32_overlay import attach_to_default_desktop, get_monitor_bounds, get_screen_bounds
+    from win32_overlay import attach_to_default_desktop, get_monitor_bounds
 
     mutex = _acquire_single_instance()
     if mutex is None:
@@ -242,11 +245,14 @@ def main(argv=None) -> int:
         config.refresh_seconds = max(5.0, args.refresh_seconds)
     if args.size is not None:
         config.hud_scale = max(0.75, min(2.0, float(args.size)))
+    if args.corner:
+        config.corner = args.corner
+        config.positioned = False
+        config.x = 0
+        if args.y is None:
+            config.y = 120
     if args.y is not None:
         config.y = args.y
-    elif args.corner and args.corner.startswith("bottom"):
-        _left, _top, _right, bottom = get_screen_bounds()
-        config.y = max(0, bottom - 140)
     save_config(config, path=args.config)
 
     enemy_override = _parse_hero_ids(args.enemy_heroes)

@@ -101,3 +101,38 @@ def test_format_tray_text():
     # With items
     items = [WpaItem(name="Silencer"), WpaItem(name="Fortitude")]
     assert "Silencer, Fortitude" in format_tray_text(GameState(recommended_items=items))
+
+    # Offline with last known items
+    offline = GameState(recommended_items=items, scan_status="unknown", is_offline=True)
+    assert format_tray_text(offline) == "Deadlock WPA - offline (2 last items)"
+
+
+def test_retain_offline_state_keeps_in_match_items_only_for_transient_disconnects():
+    from ui.hud_presentation import retain_offline_state
+
+    live = GameState(
+        is_in_match=True, match_id="9001", hero_name="Hero",
+        recommended_items=[WpaItem(name="Silencer")], scan_status="ok",
+        source="advisor", valid_until=time.time() + 30,
+    )
+    for status in ("unknown", "connecting", "broadcast_unavailable", "error", "needs_match"):
+        kept = retain_offline_state(live, GameState(source="advisor", scan_status=status, last_error="lost"))
+        assert kept.is_offline is True
+        assert kept.scan_status == status
+        assert kept.last_error == "lost"
+        assert kept.valid_until is None
+        assert [i.name for i in kept.recommended_items] == ["Silencer"]
+
+    # Game close, explicit account error, empty ok update, or different match id clears.
+    for incoming in (
+        GameState(source="advisor", scan_status="idle"),
+        GameState(source="advisor", scan_status="needs_account"),
+        GameState(source="advisor", scan_status="ok", is_in_match=True, match_id="9001"),
+        GameState(source="advisor", scan_status="connecting", match_id="9002"),
+    ):
+        assert retain_offline_state(live, incoming) is incoming
+
+    # Without an active match, disconnect states pass through unchanged.
+    preview = GameState(recommended_items=[WpaItem(name="Silencer")], scan_status="ok")
+    disconnect = GameState(source="advisor", scan_status="unknown")
+    assert retain_offline_state(preview, disconnect) is disconnect

@@ -85,3 +85,11 @@ def test_context_serialises_for_explain():
     assert payload["souls"] == 10000
     assert payload["buy_budget"] == 100
     assert payload["damage_share"] == 1.0
+
+
+def test_find_player_matches_steam64_when_account_id_is_missing():
+    from live_match import STEAM64_BASE
+    p = LivePlayer(account_id=None, steam_id=STEAM64_BASE + 1001, team=2, hero_id=17, net_worth=5000)
+    assert find_player([p], 1001, None) is p
+    ctx = build_context([p], account_id=1001)
+    assert ctx.known is True and ctx.souls == 5000

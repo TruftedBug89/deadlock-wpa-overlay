@@ -66,14 +66,18 @@ class IconManager:
                 print(f"[IconManager] Failed reading {file_path}: {err}")
 
         # If URL provided and not yet downloaded, queue background download
-        if image_url and name not in self._downloading:
-            self._downloading.add(name)
-            dest_save = self.icons_dir / filename
-            threading.Thread(
-                target=self._async_download,
-                args=(name, image_url, dest_save, on_download_complete),
-                daemon=True,
-            ).start()
+        if image_url:
+            with self._download_lock:
+                should_fetch = name not in self._downloading
+                if should_fetch:
+                    self._downloading.add(name)
+            if should_fetch:
+                dest_save = self.icons_dir / filename
+                threading.Thread(
+                    target=self._async_download,
+                    args=(name, image_url, dest_save, on_download_complete),
+                    daemon=True,
+                ).start()
 
         return None
 
@@ -92,8 +96,13 @@ class IconManager:
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 data = resp.read()
-                with open(dest_path, "wb") as f:
-                    f.write(data)
+                dest_path.parent.mkdir(parents=True, exist_ok=True)
+                temp = dest_path.with_suffix(".part")
+                try:
+                    temp.write_bytes(data)
+                    os.replace(temp, dest_path)
+                finally:
+                    temp.unlink(missing_ok=True)
             if callback:
                 callback()
         except Exception as err:

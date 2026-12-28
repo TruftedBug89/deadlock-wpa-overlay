@@ -358,3 +358,90 @@ def test_read_live_wpa_screen_ocr_header_fallback(monkeypatch):
     res = live_screen_reader.read_live_wpa_screen([{"name": "Silencer"}])
     assert res.status == "ok"
     assert res.names == ["Silencer"]
+
+
+def test_false_positive_header_rejected_before_empty_state(monkeypatch):
+    dummy_frame = np.zeros((500, 800, 3), dtype=np.uint8)
+    cf = live_screen_reader.CapturedFrame(hwnd=1, rgb=dummy_frame, rect=(0, 0, 800, 500))
+    monkeypatch.setattr(live_screen_reader, "capture_statlocker_frame", lambda: cf)
+    monkeypatch.setattr(live_screen_reader, "_get_ocr_engine", lambda: object())
+    monkeypatch.setattr(
+        live_screen_reader, "locate_wpa_header",
+        lambda _f: TemplateHit(x=10, y=10, score=0.73, scale=1.0, width=104, height=27),
+    )
+
+    async def fake_ocr(img, *_args, **_kwargs):
+        # Small crop is header_is_genuine (returns scoreboard); large strip has empty phrase.
+        if img.width < 150:
+            return "MVP COMPARISON"
+        return "Pick a build in the Selected Build panel."
+
+    monkeypatch.setattr(live_screen_reader, "_ocr_image_async", fake_ocr)
+    res = live_screen_reader.read_live_wpa_screen([{"name": "Silencer"}])
+    assert res.status == "not_visible"
+
+
+def test_partial_card_resolution_falls_back_to_detect_card_boxes(monkeypatch):
+    dummy_frame = np.zeros((500, 900, 3), dtype=np.uint8)
+    cf = live_screen_reader.CapturedFrame(hwnd=1, rgb=dummy_frame, rect=(0, 0, 900, 500))
+    monkeypatch.setattr(live_screen_reader, "capture_statlocker_frame", lambda: cf)
+    monkeypatch.setattr(live_screen_reader, "_get_ocr_engine", lambda: object())
+    monkeypatch.setattr(
+        live_screen_reader, "locate_wpa_header",
+        lambda _f: TemplateHit(x=20, y=20, score=0.98, scale=1.0, width=104, height=27),
+    )
+    monkeypatch.setattr(live_screen_reader, "_detect_empty_state", lambda *_a, **_k: None)
+
+    b1 = [CardBox(x=0, y=0, w=140, h=180), CardBox(x=150, y=0, w=140, h=180)]
+    b2 = [CardBox(x=10, y=0, w=140, h=180), CardBox(x=160, y=0, w=140, h=180)]
+    monkeypatch.setattr(live_screen_reader, "detect_statlocker_cards", lambda *_a, **_k: b1)
+    monkeypatch.setattr(live_screen_reader, "detect_card_boxes", lambda *_a, **_k: b2)
+    monkeypatch.setattr(live_screen_reader, "filter_plausible_cards", lambda boxes, _h: boxes)
+
+    def fake_ocr_row(_row, boxes, *_args):
+        if boxes == b1:
+            return [
+                live_screen_reader.CardRead(index=0, box=boxes[0], item={"name": "Silencer"}, score=1.0),
+                live_screen_reader.CardRead(index=1, box=boxes[1], item=None, score=0.0),
+            ]
+        return [
+            live_screen_reader.CardRead(index=0, box=boxes[0], item={"name": "Silencer"}, score=1.0),
+            live_screen_reader.CardRead(index=1, box=boxes[1], item={"name": "Inhibitor"}, score=1.0),
+        ]
+
+    monkeypatch.setattr(live_screen_reader, "_ocr_card_row", fake_ocr_row)
+    res = live_screen_reader.read_live_wpa_screen(CATALOG)
+    assert res.status == "ok"
+    assert res.names == ["Silencer", "Inhibitor"]
+
+
+def test_region_override_does_not_drop_cards_in_filter(monkeypatch):
+    dummy_frame = np.zeros((400, 800, 3), dtype=np.uint8)
+    cf = live_screen_reader.CapturedFrame(hwnd=1, rgb=dummy_frame, rect=(0, 0, 800, 400))
+    monkeypatch.setattr(live_screen_reader, "capture_statlocker_frame", lambda: cf)
+    monkeypatch.setattr(live_screen_reader, "_get_ocr_engine", lambda: object())
+    monkeypatch.setattr(live_screen_reader, "_detect_empty_state", lambda *_a, **_k: None)
+    monkeypatch.setattr(live_screen_reader, "detect_statlocker_cards", lambda *_a, **_k: [])
+    card_box = CardBox(x=10, y=10, w=150, h=180)
+    monkeypatch.setattr(live_screen_reader, "detect_card_boxes", lambda *_a, **_k: [card_box])
+    monkeypatch.setattr(
+        live_screen_reader, "_ocr_card_row",
+        lambda _r, boxes, *_a: [
+            live_screen_reader.CardRead(index=0, box=b, item={"name": "Silencer"}, score=1.0)
+            for b in boxes
+        ],
+    )
+    res = live_screen_reader.read_live_wpa_screen(
+        CATALOG, region_override={"x": 0, "y": 0, "w": 760, "h": 265}
+    )
+    assert res.status == "ok"
+    assert res.names == ["Silencer"]
+
+
+def test_read_live_wpa_items_reports_empty_variants(monkeypatch):
+    monkeypatch.setattr(
+        live_screen_reader, "read_live_wpa_screen",
+        lambda *_a, **_k: live_screen_reader.ScreenReadResult(status="empty_no_items"),
+    )
+    is_empty, names = live_screen_reader.read_live_wpa_items(CATALOG)
+    assert is_empty is True and names == []

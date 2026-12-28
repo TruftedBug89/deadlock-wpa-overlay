@@ -1,18 +1,21 @@
 """Worker polling and UI state delivery for the overlay."""
 
 import queue
+import threading
 import time
 from typing import Optional
 
 from models import GameState
 from runtime_policy import game_running, poll_interval
-from ui.hud_presentation import format_tray_text
+from ui.hud_presentation import format_tray_text, retain_offline_state
 from win32_overlay import attach_to_default_desktop, ensure_topmost
 
 
 class StateUpdatesMixin:
     def _ui_tick(self) -> None:
         """One second of UI housekeeping , no I/O, no OCR."""
+        if self._stop_event.is_set():
+            return
         self._tick += 1
         self._update_visibility()
         if self._tick % 3 == 0 and self._hwnd and not self._user_hidden:
@@ -23,7 +26,8 @@ class StateUpdatesMixin:
                     pass
         if getattr(self, "_view", None) is not None and self._content_kind == "items":
             self._view.update_timer(self._timer_text())
-        self.root.after(1000, self._ui_tick)
+        if not self._stop_event.is_set():
+            self.root.after(1000, self._ui_tick)
 
     def _drain_queue(self) -> None:
         try:
@@ -50,23 +54,27 @@ class StateUpdatesMixin:
             if not self._stop_event.is_set():
                 self.root.after(200, self._drain_queue)
 
-    def _apply_new_state(self, state: GameState) -> None:
+    def _apply_new_state(self, state: GameState, *, allow_offline_retain: bool = True) -> None:
         if state.valid_until is not None and time.time() >= state.valid_until:
             state = self._expired_state()
+        previous = self._current_state
+        if allow_offline_retain:
+            state = retain_offline_state(previous, state)
         if self._settings is not None:
             self._settings.update_connection_status(state)
-        previous = self._current_state
         self._current_state = state
         self._last_poll_time = time.time()
 
         def _sig(s: GameState):
             return (
-                tuple((it.name, it.image_url, it.class_name, it.cost, it.win_rate,
-                       it.samples, it.reason, it.can_buy) for it in s.recommended_items),
+                tuple((it.name, it.image_url, it.class_name, it.category, it.cost,
+                       it.wpa_pct, it.usually_time, it.win_rate, it.samples,
+                       it.reason, it.can_buy) for it in s.recommended_items),
                 tuple((c.name, c.image_url, c.samples, c.gain, c.enemy_name, c.evidence.get("basis"))
                       for c in s.counter_items),
                 tuple(s.enemy_heroes),
-                tuple((it.item_id, it.name, it.image_url, it.cost, it.win_rate, it.reason, it.can_buy)
+                tuple((it.item_id, it.name, it.image_url, it.category, it.cost,
+                       it.win_rate, it.reason, it.can_buy)
                       for it in s.build_plan),
                 tuple(sorted(s.owned_items)), s.threat_summary, s.build_note, s.last_error, s.buy_budget,
                 getattr(s, "replacement", None), getattr(s, "inventory_capacity", None), s.known_owned_items,
@@ -81,6 +89,7 @@ class StateUpdatesMixin:
                 (s.next_buy.name, s.next_buy.cost) if s.next_buy else None,
                 s.strongest_enemy,
                 s.strongest_enemy_winrate,
+                bool(s.is_offline),
             )
 
         try:
@@ -109,7 +118,10 @@ class StateUpdatesMixin:
         """Post one coherent set of settings for the worker's next scan."""
         self._connection_request = (self.config.account_id, self.config.match_id,
                                     self.config.read_match_id)
-        self._apply_new_state(GameState(source="advisor", scan_status="connecting"))
+        self._apply_new_state(
+            GameState(source="advisor", scan_status="connecting"),
+            allow_offline_retain=False,
+        )
         self._wake_event.set()
 
     def poll_once(self) -> GameState:
@@ -158,6 +170,66 @@ class StateUpdatesMixin:
             attempts += 1
             if attempts >= 2:
                 break
+        self._maybe_start_catalog_icon_sync()
+
+    def _maybe_start_catalog_icon_sync(self) -> None:
+        """Download any missing catalog icons once on a background thread."""
+        if self._worker is None or getattr(self, "_icon_sync_done", False):
+            return
+        thread = getattr(self, "_icon_sync_thread", None)
+        if thread is not None and thread.is_alive():
+            return
+        catalog_urls = getattr(self.data_source, "catalog_image_urls", None)
+        if not callable(catalog_urls):
+            return
+        urls = catalog_urls()
+        if not urls:
+            return
+        from icon_loader import can_prewarm, is_cached, sync_catalog_icons
+
+        if all(is_cached(url) for url in urls):
+            self._icon_sync_done = True
+            return
+        missing = [url for url in urls if can_prewarm(url)]
+        if not missing:
+            return
+        thread = threading.Thread(
+            target=sync_catalog_icons,
+            args=(missing,),
+            kwargs={"on_progress": self._icon_refresh.set, "stop_event": self._stop_event},
+            name="CatalogIconSync",
+            daemon=True,
+        )
+        self._icon_sync_thread = thread
+        thread.start()
+
+    def _run_worker_cycle(self) -> bool:
+        """Execute one worker iteration; returns whether Deadlock is running."""
+        self._wake_event.clear()
+        request = self._connection_request
+        running = True
+        try:
+            if self._preview_event.is_set():
+                self._preview_event.clear()
+                self.data_source.cycle_next_hero()
+            if self._preview_clear_event.is_set():
+                self._preview_clear_event.clear()
+                self.data_source.manual_hero_id = None
+            advisor = bool(getattr(self.data_source, "is_advisor", False))
+            live_required = bool(getattr(self.data_source, "require_match", False))
+            explicit_match = (
+                request[1] if request is not None else getattr(self.data_source, "match_id", None)
+            ) is not None
+            running = game_running() if advisor and live_required and not explicit_match else True
+            if advisor and live_required and not explicit_match and not running:
+                self._publish(GameState(source="advisor", scan_status="idle"), request)
+            else:
+                self.poll_once()
+        except Exception as err:
+            print(f"[Worker] Exception in poll: {err}")
+            self._publish(GameState(scan_status="error", last_error="Could not refresh the overlay.",
+                                    generated_at=time.time()), request)
+        return running
 
     def _worker_loop(self) -> None:
         """Heavy polling in the background: DB, log tail, capture, OCR."""
@@ -168,27 +240,7 @@ class StateUpdatesMixin:
         if self._stop_event.wait(0.8):
             return
         while not self._stop_event.is_set():
-            self._wake_event.clear()
-            request = self._connection_request
-            running = True
-            try:
-                if self._preview_event.is_set():
-                    self._preview_event.clear()
-                    self.data_source.cycle_next_hero()
-                if self._preview_clear_event.is_set():
-                    self._preview_clear_event.clear()
-                    self.data_source.manual_hero_id = None
-                advisor = bool(getattr(self.data_source, "is_advisor", False))
-                live_required = bool(getattr(self.data_source, "require_match", False))
-                running = game_running() if advisor and live_required else True
-                if advisor and live_required and not running:
-                    self._publish(GameState(source="advisor", scan_status="idle"), request)
-                else:
-                    self.poll_once()
-            except Exception as err:
-                print(f"[Worker] Exception in poll: {err}")
-                self._publish(GameState(scan_status="error", last_error="Could not refresh the overlay.",
-                                        generated_at=time.time()), request)
+            running = self._run_worker_cycle()
             delay = poll_interval(self.config, self._current_state,
                                   bool(getattr(self.data_source, "is_advisor", False)), running)
             self._wake_event.wait(timeout=delay)

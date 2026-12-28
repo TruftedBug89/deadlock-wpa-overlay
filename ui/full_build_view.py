@@ -7,6 +7,7 @@ from ui import theme
 from ui.counter_panel import counter_gain_text
 from ui.hud_geometry import HudMetrics
 from ui.hud_presentation import inventory_status
+from ui.offline_badge import OfflineBadge
 
 
 def full_build_metrics(scale, work):
@@ -35,7 +36,9 @@ class BuildRow(tk.Frame):
 
     def __init__(self, view, parent):
         super().__init__(parent, bg=theme.SURFACE)
+        self.bind("<MouseWheel>", view._scroll)
         self.rail = tk.Frame(self, width=view.px(3), bg=theme.ACCENT)
+        self.rail.bind("<MouseWheel>", view._scroll)
         self.rail.pack(side="left", fill="y")
         self._icon = tk.Label(self, bg=theme.SURFACE, bd=0, padx=0, pady=0)
         self._icon.bind("<MouseWheel>", view._scroll)
@@ -43,9 +46,11 @@ class BuildRow(tk.Frame):
         self._icon_margin = view.px(6)
         self._photo = None
         body = tk.Frame(self, bg=theme.SURFACE, padx=view.px(8), pady=view.px(5))
+        body.bind("<MouseWheel>", view._scroll)
         self._body = body
         body.pack(side="left", fill="both", expand=True)
         header = tk.Frame(body, bg=theme.SURFACE)
+        header.bind("<MouseWheel>", view._scroll)
         header.pack(fill="x")
         self.price = view.label(header, size=12, color=theme.MUTED)
         self.price.pack(side="right", padx=(view.px(6), 0))
@@ -90,12 +95,14 @@ class ReplacementPanel(tk.Frame):
         super().__init__(parent, bg=theme.RAISED, highlightbackground=theme.BORDER,
                          highlightthickness=1, padx=view.px(10), pady=view.px(9))
         self.view = view
+        self.bind("<MouseWheel>", view._scroll)
         self.heading = view.label(self, "Replacement option", size=12, bold=True, color=theme.ACCENT)
         self.heading.pack(fill="x")
         self.sell = view.label(self, size=12, color=theme.MUTED,
                                wrap=view.metrics.width - view.px(60))
         self.sell.pack(fill="x", pady=(view.px(6), view.px(5)))
         buy = tk.Frame(self, bg=theme.RAISED)
+        buy.bind("<MouseWheel>", view._scroll)
         buy.pack(fill="x")
         self.art = tk.Label(buy, bg=theme.RAISED, bd=0)
         self.art.bind("<MouseWheel>", view._scroll)
@@ -184,6 +191,7 @@ class FullBuildView(tk.Frame):
                                pady=self.px(4), command=lambda page=name: self.show_page(page))
             button.pack(side="left", padx=(0, self.px(4)))
             self._buttons[name] = button
+        self.offline_badge = OfflineBadge(tabs, scale=self.metrics.scale, show_text=True)
 
     def _make_pages(self):
         self.canvas = tk.Canvas(self, bg=theme.BG, bd=0, highlightthickness=0)
@@ -195,16 +203,21 @@ class FullBuildView(tk.Frame):
         self.canvas.bind("<MouseWheel>", self._scroll)
         self.body = tk.Frame(self.canvas, bg=theme.BG, padx=self.px(10), pady=self.px(9))
         self.body.bind("<Configure>", self._fit_scroll)
+        self.body.bind("<MouseWheel>", self._scroll)
         self._body_id = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
         for name in ("Plan", "Match"):
-            self._pages[name] = tk.Frame(self.body, bg=theme.BG)
+            page = tk.Frame(self.body, bg=theme.BG)
+            page.bind("<MouseWheel>", self._scroll)
+            self._pages[name] = page
         plan = self._pages["Plan"]
         self.replacement_panel = ReplacementPanel(self, plan)
         self.queue_heading = self._heading(plan, "Purchase queue")
         self.queue_rows = tk.Frame(plan, bg=theme.BG)
+        self.queue_rows.bind("<MouseWheel>", self._scroll)
         self.queue_rows.pack(fill="x")
         self.extra_heading = self._heading(plan, "Build options")
         self.extra_rows = tk.Frame(plan, bg=theme.BG)
+        self.extra_rows.bind("<MouseWheel>", self._scroll)
         self.extra_rows.pack(fill="x")
         self.note = self.label(plan, size=11, color=theme.MUTED, wrap=self.metrics.width - self.px(45))
         self.note.pack(fill="x", pady=(self.px(5), 0))
@@ -221,6 +234,7 @@ class FullBuildView(tk.Frame):
 
     def _match_section(self, parent, name):
         panel = tk.Frame(parent, bg=theme.SURFACE, padx=self.px(10), pady=self.px(6))
+        panel.bind("<MouseWheel>", self._scroll)
         panel.pack(fill="x", pady=(0, self.px(8)))
         self._heading(panel, name)
         value = self.label(panel, color=theme.TEXT, wrap=self.metrics.width - self.px(60))
@@ -240,6 +254,11 @@ class FullBuildView(tk.Frame):
 
     def set_state(self, state):
         """Refresh facts in place, discarding withdrawn item rows immediately."""
+        self.is_offline = bool(getattr(state, "is_offline", False))
+        if self.is_offline:
+            self.offline_badge.pack(side="right", anchor="e")
+        else:
+            self.offline_badge.pack_forget()
         self.items = list(state.recommended_items[:self.max_items])
         plan = state.build_plan or self.items
         replacement = getattr(state, "replacement", None)

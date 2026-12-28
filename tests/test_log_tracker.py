@@ -157,3 +157,47 @@ def test_hero_detection_reads_log_tail(tmp_path):
     )
     assert detect_active_hero_from_logs(tmp_path) == 42
     assert detect_active_hero_from_logs(tmp_path / "missing") is None
+
+
+def test_new_match_after_old_match_is_not_killed_by_stale_timestamp(tmp_path):
+    path = _write(tmp_path)
+    old = "2020-01-01T00:00:00Z"
+    stamp = _now()
+    _append(
+        path,
+        f"{old} ingame_feed: entry match=100 clock=900 kind=item_bought actor=slot1/t2/self hero19/self item=Some(\"Silencer\")",
+        f"{old} kind=match_end",
+        f"{stamp} kind=match_start entry match=200",
+    )
+
+    tracker = MatchLogTracker()
+    snapshot = tracker.poll(tmp_path)
+    assert snapshot.match_id == "200"
+    assert snapshot.is_in_match is True
+    assert snapshot.hero_id is None
+    assert snapshot.owned_classes == set()
+
+
+def test_project8_executable_keeps_match_active(monkeypatch, tmp_path):
+    path = _write(tmp_path)
+    stamp = _now()
+    _append(path, f"{stamp} kind=match_start entry match=300")
+    monkeypatch.setattr(log_tracker, "is_process_running", lambda name: name == "project8.exe")
+
+    snapshot = MatchLogTracker().poll(tmp_path)
+    assert snapshot.match_id == "300"
+    assert snapshot.is_in_match is True
+
+
+def test_hero_build_line_without_self_sets_hero_id(tmp_path):
+    path = _write(tmp_path)
+    stamp = _now()
+    _append(
+        path,
+        f"{stamp} kind=match_start entry match=400",
+        f"{stamp} build_id=9876 hero_id=55",
+    )
+
+    snapshot = MatchLogTracker().poll(tmp_path)
+    assert snapshot.match_id == "400"
+    assert snapshot.hero_id == 55

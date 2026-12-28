@@ -88,3 +88,27 @@ def test_detect_statlocker_cards_variable_counts(count):
         rgb[30:150, x + 10 : x + min(card_w - 10, 100)] = 120
     boxes = detect_statlocker_cards(rgb, scale=1.0, max_cards=5)
     assert len(boxes) == count, f"expected {count} cards, got {len(boxes)}"
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_detect_statlocker_cards_does_not_slice_centered_cards(count):
+    gray = make_strip(count, width=740, height=185)
+    rgb = np.repeat(gray[..., None].astype(np.uint8), 3, axis=2)
+    boxes = detect_statlocker_cards(rgb, scale=1.0, max_cards=5)
+    assert len(boxes) == count
+    total = count * CARD_W + (count - 1) * GAP
+    start = (740 - total) // 2
+    for idx, box in enumerate(boxes):
+        card_left = start + idx * (CARD_W + GAP) + 10
+        card_right = start + idx * (CARD_W + GAP) + 130
+        assert box.x <= card_left and box.right >= card_right, (box, card_left, card_right)
+
+
+def test_detect_statlocker_cards_handles_short_height_without_warning():
+    import warnings
+
+    rgb = np.full((35, 740, 3), 26, dtype=np.uint8)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert detect_statlocker_cards(rgb, scale=2.5, max_cards=5) == []
+    assert not any("empty slice" in str(w.message).lower() for w in caught)
