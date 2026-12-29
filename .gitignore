@@ -17,6 +17,7 @@
 !/advisor_live.py
 !/advisor_source.py
 !/app_logging.py
+!/broadcast_directory.py
 !/build_assets.py
 !/build_counters.py
 !/build_exe.bat
