@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
 from urllib.error import HTTPError
 
-from item_inventory import BASE_INVENTORY_CAPACITY, MAX_INVENTORY_CAPACITY
+from item_inventory import (
+    BASE_INVENTORY_CAPACITY, MAX_INVENTORY_CAPACITY, parse_item_id, parse_item_ids,
+)
 
 API = "https://api.deadlock-api.com/v1/matches/demo/live/query"
 USER_AGENT = "DeadlockWPAOverlay/2.0 (live match)"
@@ -128,44 +130,6 @@ class LiveSnapshot:
         return [player for player in self.players if player.team != me.team]
 
 
-def parse_item_id(value) -> Optional[int]:
-    """Decode one ``m_vecUpgrades`` entry into a shop item id.
-
-    The broadcast returns little-endian 64-bit values as hex strings, for
-    example ``"e0ab3ee600000000"``.  The item id is the low 32 bits and maps
-    directly to ``/v1/assets/items`` ids (that value is Restorative Shot).
-    """
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            number = int.from_bytes(bytes.fromhex(text), "little")
-        except ValueError:
-            return None
-    else:
-        try:
-            number = int(value)
-        except (TypeError, ValueError):
-            return None
-    item_id = number & 0xFFFFFFFF
-    return item_id or None
-
-
-def parse_item_ids(values) -> Optional[List[int]]:
-    """Owned ids, or ``None`` when the tick omitted the ownership vector."""
-    if values is None or not isinstance(values, (list, tuple)):
-        return None
-    ids = []
-    for value in values:
-        item_id = parse_item_id(value)
-        if item_id is not None:
-            ids.append(item_id)
-        elif value not in (0, "0000000000000000", "00000000"):
-            return None
-    return ids
-
-
 def parse_player(row: dict) -> Optional[LivePlayer]:
     try:
         team = int(row.get("m_iTeamNum") or 0)
@@ -189,12 +153,14 @@ def parse_player(row: dict) -> Optional[LivePlayer]:
             return 0
 
     def optional(key: str) -> Optional[int]:
-        if key not in row or row.get(key) is None:
+        value = row.get(key)
+        if type(value) not in (int, str):
             return None
         try:
-            return int(row.get(key))
-        except (TypeError, ValueError):
+            parsed = int(value)
+        except ValueError:
             return None
+        return parsed if parsed >= 0 else None
 
     return LivePlayer(
         account_id=account_id,

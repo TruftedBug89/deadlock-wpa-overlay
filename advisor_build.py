@@ -6,6 +6,7 @@ from item_inventory import BASE_INVENTORY_CAPACITY, confirmed_capacity
 from inventory_replacement import choose_replacement
 from models import BuildAdvice, WpaItem
 from recommendation_engine import rank, select_legal
+from recommendation_queue import after_prefix
 
 
 CONFIDENCE = {"high": 0.95, "medium": 0.75, "low": 0.5}
@@ -25,16 +26,8 @@ def threat_summary(context, hero_name):
 
 def extend_plan(queue, prefix, pool, *, owner, interval, owned_ids, categories, inventory_capacity=None):
     """Add a stable tail without reusing slots or components reserved by the queue."""
-    prefix_ids = {entry.item_id for entry in prefix}
-    consumed = {item for entry in prefix for item in entry.candidate.replaces_ids}
-    ingredients = {item for entry in prefix for item in entry.candidate.evidence.get("catalog_ancestors", ())}
-    remaining = set(owned_ids) - consumed
-    reserved = remaining | prefix_ids
-    category_map = dict(categories)
-    category_map.update({entry.item_id: entry.category for entry in prefix})
-    usable = [entry for entry in pool if entry.item_id not in prefix_ids | ingredients
-              and not consumed.intersection(entry.candidate.replaces_ids)
-              and not prefix_ids.intersection(entry.candidate.evidence.get("catalog_ancestors", ()))]
+    usable, reserved, category_map = after_prefix(
+        [entry.candidate for entry in prefix], pool, owned_ids, categories)
     tail = queue.update(usable, owner=owner, limit=max(1, BUILD_LIMIT - len(prefix)),
                         interval=interval, owned_ids=reserved, categories=category_map,
                         inventory_capacity=inventory_capacity)
@@ -86,8 +79,7 @@ class AdvisorBuildMixin:
         counters = counter_picks(
             candidates, context, souls, owned_ids, categories, [item.item_id for item in items],
             preview=not live, queue=self._counter_queue if live else None, owner=owner,
-            interval=queue_seconds, inventory_capacity=slot_limit,
-            reserved_components={item for entry in ranked for item in entry.candidate.replaces_ids})
+            interval=queue_seconds, inventory_capacity=slot_limit)
         replacement = choose_replacement(measured, candidates, plan, context=context, capacity=capacity,
                                          owned_ids=owned_ids, item_meta=self._meta, to_item=self._to_wpa) if live else None
         return BuildAdvice(

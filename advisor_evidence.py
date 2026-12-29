@@ -9,8 +9,9 @@ from item_stats import (
 from models import CounterItem
 from recommendation_engine import (
     COUNTER_MIN_GAIN, baseline_win_rate, build_candidate, edge_reliability, rank,
-    score_candidate, select_legal, supported_counter_gain,
+    select_legal, supported_counter_gain,
 )
+from recommendation_queue import after_prefix
 
 
 def _catalog_rows(source, rows):
@@ -161,27 +162,23 @@ def select_threat(source, hero_id, enemies, context):
 def counter_picks(candidates, context, souls, owned_ids, categories, exclude_ids, preview=False,
                   queue=None, owner=None, interval=150, reserved_components=(), inventory_capacity=None):
     """Apply purchase gates before choosing the three strongest counter signals."""
+    prefix = [c for c in candidates if c.item_id in exclude_ids]
     usable = [c for c in candidates if c.evidence.get("accepted") and c.item_id not in exclude_ids
               and not set(c.replaces_ids).intersection(reserved_components)]
-    eligible = []
-    for candidate in usable:
-        ranked = rank([candidate], souls=souls, bank=context.bank,
-                      owned_ids=owned_ids, owned_categories=categories, inventory_capacity=inventory_capacity)
-        if ranked and (ranked[0].affordable_now is True or preview):
-            eligible.append(candidate)
-    eligible.sort(key=lambda c: (supported_counter_gain(c), c.evidence["enemy"]["matches"]), reverse=True)
-    effective_owned = (set(owned_ids) - set(reserved_components)) | set(exclude_ids)
-    pool = [replace(score_candidate(c, 0.5, bank=context.bank), score=supported_counter_gain(c))
-            for c in eligible]
+    ranked = rank(usable, souls=souls, bank=context.bank, owned_ids=owned_ids,
+                  owned_categories=categories, inventory_capacity=inventory_capacity, reserve_slots=False)
+    pool, reserved, category_map = after_prefix(prefix, ranked, owned_ids, categories)
+    reserved.difference_update(reserved_components)
+    reserved.update(exclude_ids)
+    pool = [replace(entry, score=supported_counter_gain(entry.candidate))
+            for entry in pool if entry.affordable_now is True or preview]
+    pool.sort(key=lambda e: (e.score, e.candidate.evidence["enemy"]["matches"]), reverse=True)
     if queue is not None:
-        selected = [entry.candidate for entry in queue.update(
-            pool, owner=owner, limit=3, interval=interval,
-            owned_ids=effective_owned, categories=categories,
-        )]
+        picks = queue.update(pool, owner=owner, limit=3, interval=interval,
+                             owned_ids=reserved, categories=category_map, inventory_capacity=inventory_capacity)
     else:
-        selected = [entry.candidate for entry in select_legal(
-            pool, 3, effective_owned, categories,
-        )]
+        picks = select_legal(pool, 3, reserved, category_map, inventory_capacity=inventory_capacity)
+    selected = [entry.candidate for entry in picks]
     return [CounterItem(
         name=c.name, item_id=c.item_id, category=c.category, score=supported_counter_gain(c),
         samples=c.evidence["enemy"]["matches"],

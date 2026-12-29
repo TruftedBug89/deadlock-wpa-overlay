@@ -261,3 +261,21 @@ def test_replayed_tick_rejection_does_not_report_ready(monkeypatch):
     assert live_match.last_broadcast_read()[0] != "ready"
     live_match.clear_live_cache(7)
     live_match._LAST_TICK.clear()
+
+
+def test_malformed_inventory_cannot_alias_a_real_item_or_empty_slot():
+    for bad in (False, True, 0.0, 1.5, -1, 2**64 + 1, "01", "010000000000000000"):
+        assert live_match.parse_item_ids([123, bad]) is None, bad
+    assert live_match.parse_item_ids([123, "01000000", "0200000000000000"]) == [123, 1, 2]
+
+
+def test_corrupt_wallet_cannot_authorize_purchases():
+    row = stream_rows(1)[0]
+    for bad in (True, -1, 500.5):
+        row["m_PlayerDataGlobal__m_iGold"] = bad
+        assert live_match.parse_player(row).gold is None, bad
+
+
+def test_inventory_larger_than_absolute_capacity_is_unknown():
+    assert live_match.parse_item_ids(list(range(1, 14))) is None
+    assert live_match.parse_item_ids([0, *range(1, 13)]) == list(range(1, 13))

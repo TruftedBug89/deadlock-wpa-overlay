@@ -132,3 +132,66 @@ def test_sale_replaces_one_item_only_at_confirmed_capacity(tmp_path):
     uncertain = source.get_game_state()
     assert uncertain.inventory_capacity is None and uncertain.replacement is None
     assert uncertain.next_buy is None
+
+
+def counter_source(tmp_path, owned):
+    source, snapshot = live_source(tmp_path, flex=0)
+    snapshot.players[0].owned_item_ids = owned
+    snapshot.players[1].net_worth = snapshot.players[0].net_worth
+    source._stats_fetcher = lambda _hero, enemies, _bucket: [
+        dict(item_id=i, wins=750 if enemies and i in (4, 5, 9, 13) else 500,
+             matches=1000, bucket=10000 if _bucket else None)
+        for i in range(1, 16)
+    ]
+    return source, snapshot
+
+
+def test_counter_queue_rechecks_capacity_after_main_queue(tmp_path):
+    source, snapshot = counter_source(tmp_path, [1, 2, 3, 6, 7, 8, 11, 12])
+    snapshot.team_flex_slots[2] = 2
+    open_slots = source.get_game_state(max_items=1)
+    assert len(open_slots.counter_items) == 2
+    snapshot.team_flex_slots.clear()
+    last_slot = source.get_game_state(max_items=1)
+    assert last_slot.next_buy is not None
+    assert not last_slot.counter_items
+    assert not source._counter_queue.state.item_ids
+
+
+def test_counter_can_fill_category_after_queued_upgrade_reuses_slot(tmp_path):
+    source, _ = counter_source(tmp_path, [1, 2, 3])
+    catalog = source._assets_fetcher()["items"]
+    catalog[0]["class_name"] = "base"
+    catalog[3]["component_items"] = ["base"]
+    state = source.get_game_state(max_items=1)
+    assert state.next_buy.item_id == 4
+    assert 5 in [item.item_id for item in state.counter_items]
+
+
+def test_counter_cannot_be_ingredient_of_queued_upgrade_or_vice_versa(tmp_path):
+    source, _ = counter_source(tmp_path, [])
+    catalog = source._assets_fetcher()["items"]
+    catalog[3].update(class_name="middle", component_items=["base"])
+    catalog[4]["class_name"] = "base"
+    catalog[8]["component_items"] = ["middle"]
+    state = source.get_game_state(max_items=1)
+    assert state.next_buy.item_id == 4
+    assert [item.item_id for item in state.counter_items] == [13]
+
+
+def test_corrupt_inventory_or_wallet_withdraws_previously_valid_advice(tmp_path):
+    from live_match import parse_player
+    from tests.test_live_match import stream_rows
+
+    source, snapshot = live_source(tmp_path)
+    row = stream_rows(1)[0]
+    row.update(m_unEconAccountID=1001, m_PlayerDataGlobal__m_iGold=1000)
+    for field, value in (("m_PlayerDataGlobal__m_vecUpgrades", [False]),
+                         ("m_PlayerDataGlobal__m_iGold", 500.5)):
+        snapshot.players[0] = parse_player(row)
+        assert source.get_game_state().next_buy is not None
+        snapshot.players[0] = parse_player({**row, field: value})
+        state = source.get_game_state()
+        assert state.scan_status == "unknown"
+        assert not state.recommended_items and not state.build_plan and not state.counter_items
+        assert state.next_buy is None and state.replacement is None

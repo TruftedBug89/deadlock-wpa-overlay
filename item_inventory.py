@@ -1,10 +1,52 @@
-"""Catalog-defined item relationships, never guessed item synergy."""
+"""Broadcast inventory decoding, confirmed capacity and catalog relationships."""
 
 from dataclasses import replace
 
 
 BASE_INVENTORY_CAPACITY = 9
 MAX_INVENTORY_CAPACITY = 12
+
+
+def _upgrade_value(value: object) -> int | None:
+    """Validate a packed broadcast value before extracting the low 32 bits."""
+    if type(value) is int:
+        return value if 0 <= value < 2**64 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) not in (8, 16):
+        return None
+    try:
+        raw = bytes.fromhex(text)
+    except ValueError:
+        return None
+    if len(raw) * 2 != len(text):
+        return None
+    return int.from_bytes(raw, "little")
+
+
+def parse_item_id(value: object) -> int | None:
+    """Return one low 32-bit catalog ID or None for an empty or invalid entry."""
+    number = _upgrade_value(value)
+    return (number & 0xFFFFFFFF or None) if number is not None else None
+
+
+def parse_item_ids(values: object) -> list[int] | None:
+    """Return all owned IDs, or None for a missing, malformed or oversized vector."""
+    if not isinstance(values, (list, tuple)):
+        return None
+    ids = []
+    for value in values:
+        number = _upgrade_value(value)
+        if number == 0:
+            continue
+        if number is None or len(ids) >= MAX_INVENTORY_CAPACITY:
+            return None
+        item_id = number & 0xFFFFFFFF
+        if not item_id:
+            return None
+        ids.append(item_id)
+    return ids
 
 
 def confirmed_capacity(capacity, held):

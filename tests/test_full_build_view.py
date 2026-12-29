@@ -40,6 +40,37 @@ def test_full_mode_config_and_small_monitor_bounds():
     assert metrics.width <= 800 and metrics.height <= 600
 
 
+def test_same_queue_refreshes_team_lead_and_withdraws_unknown_lead(overlay):
+    overlay.config.view_mode = "full"
+    item = WpaItem(name="Stable", item_id=1)
+    state = GameState(source="advisor", scan_status="ok", match_id="9001", is_in_match=True,
+                      recommended_items=[item], team_souls=17000, enemy_souls=15000,
+                      soul_lead=2000, stance="even")
+    overlay._apply_new_state(state)
+    view = overlay._view
+    assert "2k ahead" in view.wallet.cget("text")
+    changed = replace(state, team_souls=14000, soul_lead=-1000)
+    overlay._apply_new_state(changed)
+    assert "1k behind" in view.wallet.cget("text")
+    overlay._apply_new_state(replace(changed, stance="unknown"))
+    assert "Team lead unknown" in view.wallet.cget("text")
+    assert overlay._view is view
+
+
+def test_same_item_refreshes_category_color_after_catalog_change(overlay):
+    overlay.config.view_mode = "full"
+    item = WpaItem(name="Stable", item_id=1, category="weapon")
+    state = GameState(recommended_items=[item], build_plan=[item])
+    overlay._apply_new_state(state)
+    view = overlay._view
+    row = view.rows[(view.queue_rows, 1)]
+    assert row.rail.cget("bg") == item.category_color
+    updated = replace(item, category="spirit")
+    overlay._apply_new_state(replace(state, recommended_items=[updated], build_plan=[updated]))
+    assert view.rows[(view.queue_rows, 1)] is row
+    assert row.rail.cget("bg") == updated.category_color
+
+
 def test_full_build_keeps_the_same_row_when_shop_art_arrives(monkeypatch):
     try:
         root = tk.Tk()

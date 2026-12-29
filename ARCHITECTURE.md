@@ -54,7 +54,7 @@ advisor_api.py -> advisor_source.py -> advisor_evidence.py
 | `recommendation_engine.py` | Five score terms, purchase/slot gates and deterministic sorting |
 | `advisor_source.py` | Refresh catalog/analytics, combine evidence and context, build state and explanation |
 | `item_economy.py` | Explicit stage and comfortable-price policy |
-| `item_inventory.py` | Resolve actual component chains and confirmed slot capacity |
+| `item_inventory.py` | Validate broadcast ownership vectors, resolve component chains and confirm slot capacity |
 | `inventory_replacement.py` | Compare held and affordable items with same-bracket evidence and choose at most one optional sale |
 | `icon_loader.py` | Fetch and cache official shop art once by catalog URL for Tk, reusing valid files permanently |
 | `ui/offline_badge.py` | Vector slashed-signal badge shown while displaying retained offline match items |
@@ -87,7 +87,8 @@ The UI keeps a live match's cards visible with an offline badge at
 `valid_until` or on transient disconnects, clearing them on game close,
 explicit retry, or a new match/live update.
 Same-name items still rerender when price, WR, sample, reason, affordability,
-counter gain or target changes.
+category, counter gain or target changes. The full board also refreshes on
+team totals, lead and stance changes, including loss of a known lead.
 
 Tests create Tk windows with `enable_worker=False`; production retains the
 worker by default. Source modules remain under 500 lines.
@@ -119,6 +120,10 @@ pool. Contracts live in models.RecommendationQueueState. advisor_source wires
 main and counter queues into the live path; previews remain stateless. Evidence
 updates on every poll. Scheduled reviews add at most one new item, while safety
 invalidation and affordability take precedence over stability.
+If only savings targets remain while a legal purchase is affordable, the
+queue admits one affordable choice immediately. The build plan and counter
+queue use `recommendation_queue.after_prefix` to reserve the visible queue's
+slots, release consumed ingredients and exclude conflicting upgrade paths.
 
 version.py is the release version. release_package.py builds a clean executable
 and archives explicit public files. build_assets.py creates original app artwork.

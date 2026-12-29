@@ -67,10 +67,10 @@ class StateUpdatesMixin:
 
         def _sig(s: GameState):
             return (
-                tuple((it.name, it.image_url, it.class_name, it.category, it.cost,
+                tuple((it.item_id, it.name, it.image_url, it.class_name, it.category, it.cost,
                        it.wpa_pct, it.usually_time, it.win_rate, it.samples,
                        it.reason, it.can_buy) for it in s.recommended_items),
-                tuple((c.name, c.image_url, c.samples, c.gain, c.enemy_name, c.evidence.get("basis"))
+                tuple((c.item_id, c.name, c.image_url, c.samples, c.gain, c.enemy_name, c.evidence.get("basis"))
                       for c in s.counter_items),
                 tuple(s.enemy_heroes),
                 tuple((it.item_id, it.name, it.image_url, it.category, it.cost,
@@ -86,7 +86,8 @@ class StateUpdatesMixin:
                 s.hero_name,
                 s.stage,
                 s.net_worth,
-                (s.next_buy.name, s.next_buy.cost) if s.next_buy else None,
+                s.stance, s.soul_lead, s.team_souls, s.enemy_souls,
+                (s.next_buy.item_id, s.next_buy.name, s.next_buy.cost) if s.next_buy else None,
                 s.strongest_enemy,
                 s.strongest_enemy_winrate,
                 bool(s.is_offline),

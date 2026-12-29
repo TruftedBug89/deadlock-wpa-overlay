@@ -65,7 +65,10 @@ projection using `UNION ALL`:
   they currently add no independent score term.
 - `m_vecUpgrades` supplies owned item IDs. An empty vector means no items;
   an omitted vector is unknown. Little-endian hex entries are decoded to
-  their low 32-bit catalog IDs.
+  their low 32-bit catalog IDs. Only unsigned integers and four- or eight-byte
+  hex entries are accepted. Zero entries are empty slots. A malformed vector
+  or more than twelve occupied slots makes ownership unknown. The wallet
+  must be a nonnegative integer or its decimal string representation.
 
 The reader accepts one complete 12-player tick, without combining partial
 ticks. SSE `end` and `error` events invalidate the read. CRLF framing is
@@ -278,7 +281,8 @@ relative order. With no better option, nothing rotates. Invalid entries disappea
 immediately, and all open positions can refill in the same poll. If only SAVE
 targets remain, one can be replaced immediately by a legal affordable item.
 Affordable entries come first. Match, player, hero or stage changes reset the queue.
-Counter chips use the same mechanism over validated enemy evidence.
+Counter chips use the same mechanism over validated enemy evidence. They account for the slots
+and components reserved by the visible purchases, including queued upgrades.
 
 The explanation includes queue and counter_queue: action, previous_ids,
 selected_ids, interval_seconds and seconds_until_review. The item details and

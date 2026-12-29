@@ -84,6 +84,24 @@ def test_match_or_stage_change_and_clear_reset_order():
     assert queue.state.item_ids == [] and queue.state.owner is None
 
 
+def test_wallet_drop_does_not_hide_only_affordable_purchase_until_review():
+    queue = RecommendationQueue(lambda: 1)
+    expensive, cheap = entry(1, 3), entry(2, 1)
+    assert ids(queue.update([expensive, cheap], owner=(1,), limit=1)) == [1]
+    saving = replace(expensive, affordable_now=False, tags=("SAVE 200",))
+    assert ids(queue.update([cheap, saving], owner=(1,), limit=1)) == [2]
+    assert ids(queue.update([expensive, cheap], owner=(1,), limit=1)) == [2]
+
+
+def test_affordability_can_displace_a_conflicting_save_before_review():
+    queue = RecommendationQueue(lambda: 1)
+    upgrade = entry(10, 3, replaces_ids=(1,), affordable=False)
+    alternative = entry(11, 1, replaces_ids=(1,))
+    args = dict(owner=(1,), limit=3, owned_ids=[1], categories={1: "weapon"})
+    assert ids(queue.update([upgrade], **args)) == [10]
+    assert ids(queue.update([alternative, upgrade], **args)) == [11]
+
+
 def test_full_rank_pool_does_not_drop_valid_held_item_below_top_slots():
     candidates = [entry(i, 10-i).candidate for i in range(1, 7)]
     assert len(rank(candidates, souls=10000, bank=10000, reserve_slots=False)) == 6
@@ -162,3 +180,15 @@ def test_filling_another_category_does_not_delay_an_affordable_swap():
     cheap = entry(5, 2)
     other = entry(6, 3, category="spirit", affordable=False)
     assert ids(queue.update([cheap, saving, other], **options)) == [5, 6]
+
+
+def test_preview_counters_do_not_share_a_slot_with_a_queued_ingredient():
+    from advisor_evidence import counter_picks
+    from models import MatchContext
+
+    evidence = {"accepted": True, "enemy": {"matches": 500},
+                "enemy_hero_ids": [2], "enemy_rate": .6}
+    base = replace(entry(1, 0).candidate, counter_gain=.01, evidence=evidence)
+    upgrade = replace(base, item_id=2, name="Upgrade", evidence={**evidence, "catalog_ancestors": [1]})
+    picks = counter_picks([base, upgrade], MatchContext(), 20000, [], {}, [1], preview=True)
+    assert not picks

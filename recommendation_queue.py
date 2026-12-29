@@ -1,14 +1,31 @@
 """Stable purchase order with fresh evidence and bounded suggestion changes."""
 
 import time
+from typing import Iterable, Mapping, Sequence
 
-from models import RecommendationQueueState
+from models import Candidate, RecommendationQueueState, Scored
 from recommendation_engine import select_legal
 
 
 def priority(entry):
     """Same ordering as the evidence scorer; an affordable item wins ties."""
     return (entry.affordable_now is True, entry.score, entry.matches, entry.win_rate or 0)
+
+
+def after_prefix(prefix: Sequence[Candidate], pool: Sequence[Scored], owned_ids: Iterable[int],
+                 categories: Mapping[int, str]) -> tuple[list[Scored], set[int], dict[int, str]]:
+    """Return compatible options and projected inventory after the visible purchases."""
+    prefix_ids = {item.item_id for item in prefix}
+    consumed = {part for item in prefix for part in item.replaces_ids}
+    ingredients = {part for item in prefix for part in item.evidence.get("catalog_ancestors", ())}
+    reserved = (set(owned_ids) - consumed) | prefix_ids
+    category_map = dict(categories)
+    category_map.update({item.item_id: item.category for item in prefix})
+    excluded = prefix_ids | ingredients
+    usable = [entry for entry in pool if entry.item_id not in excluded
+              and not consumed.intersection(entry.candidate.replaces_ids)
+              and not prefix_ids.intersection(entry.candidate.evidence.get("catalog_ancestors", ()))]
+    return usable, reserved, category_map
 
 
 class RecommendationQueue:
